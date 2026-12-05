@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+build/
+*/build/
+.idea/
+*.iml
+local.properties
+corpus/
+reports/
+out/
+.toolchain/
+*.log
+__pycache__/
+*.pyc
