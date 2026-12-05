@@ -18,25 +18,55 @@ data class StepEvaluation(
 ) {
     val noNoteCondition: Boolean =
         clip.condition == "silence" || clip.condition == "noise"
+    val expectedNotes: List<Int> = step.expectedNotes().toList()
+    val labelNotes: List<Int> = step.labelNotes().toList()
+    val expectedMidis: List<Int>
+        get() = expectedNotes
+    val labelMidis: List<Int>
+        get() = labelNotes
+    val expectedSet: Set<Int> = expectedNotes.toSet()
+    val labelSet: Set<Int> = labelNotes.toSet()
+    val detectedNotes: List<Int> = event?.let { detection ->
+        detection.detectedMidis.ifEmpty {
+            detection.detectedMidi?.let(::listOf) ?: emptyList()
+        }
+    } ?: emptyList()
+    val detectedMidis: List<Int>
+        get() = detectedNotes
+    val detectedSet: Set<Int> = detectedNotes.toSet()
+    val missingNotes: List<Int> = expectedSet.filterNot(detectedSet::contains)
+    val extraNotes: List<Int> = detectedSet.filterNot(expectedSet::contains)
+    val missingMidis: List<Int>
+        get() = missingNotes
+    val extraMidis: List<Int>
+        get() = extraNotes
+    val expectedCount: Int = expectedSet.size
+    val chordSize: Int
+        get() = expectedCount
+    val detectedCount: Int = detectedSet.size
+    val positive: Boolean =
+        !noNoteCondition && labelSet == expectedSet
     val decision: Decision = event?.decision ?: Decision.NONE
     val accepted: Boolean = event != null
     val firstTryCorrect: Boolean =
-        !noNoteCondition &&
-            step.labelMidi == step.expectedMidi &&
+        positive &&
             event?.decision == Decision.CORRECT &&
-            event.detectedMidi == step.expectedMidi
+            detectedSet.containsAll(expectedSet)
     val falseAdvance: Boolean =
-        event?.decision == Decision.CORRECT &&
-            (noNoteCondition || step.labelMidi != step.expectedMidi)
+        event?.decision == Decision.CORRECT && !positive
     val wrongAttribution: Boolean =
         event?.decision == Decision.WRONG &&
-            event.detectedMidi == step.labelMidi
+            detectedSet.containsAll(labelSet)
     val octaveError: Boolean
         get() {
             if (!accepted || noNoteCondition) return false
-            val detected = event?.detectedMidi ?: return false
-            return detected != step.labelMidi &&
-                abs(detected - step.labelMidi) % 12 == 0
+            val missingLabels = labelSet - detectedSet
+            if (missingLabels.isEmpty()) return false
+            return missingLabels.any { label ->
+                detectedSet.any { detected ->
+                    detected != label && abs(detected - label) % 12 == 0
+                }
+            }
         }
     /**
      * Attack-to-decision latency relative to the manifest onset. Negative
@@ -50,12 +80,22 @@ data class StepEvaluation(
             if (firstTryCorrect) return null
             if (event == null) return "miss (no non-NONE decision)"
             if (falseAdvance) return "false advance"
-            if (wrongAttribution && step.labelMidi != step.expectedMidi) {
-                return "wrong note identified; attempt still not correct"
+            if (wrongAttribution && !positive) {
+                return if (expectedCount == 1) {
+                    "wrong note identified; attempt still not correct"
+                } else {
+                    "played note set identified; attempt still not correct"
+                }
             }
             if (octaveError) return "octave error"
-            if (event.decision == Decision.WRONG) return "wrong name"
-            if (event.decision == Decision.CORRECT) return "correct decision, wrong outcome"
+            if (event.decision == Decision.WRONG) {
+                return if (missingNotes.isNotEmpty() && expectedCount > 1) {
+                    "missing chord tone(s)"
+                } else {
+                    "wrong name"
+                }
+            }
+            if (event.decision == Decision.CORRECT) return "correct decision, incomplete expected set"
             return "decision ${event.decision.name.lowercase()}"
         }
 }
@@ -80,7 +120,10 @@ data class EvalMetrics(
     val octaveErrors: Int,
     val octaveErrorRate: Double,
     val latencyP50Ms: Double?,
-    val latencyP95Ms: Double?
+    val latencyP95Ms: Double?,
+    val expectedToneTotal: Int = 0,
+    val expectedToneDetected: Int = 0,
+    val toneRecall: Double = 0.0
 )
 
 data class BreakdownRow(
@@ -97,14 +140,19 @@ data class EvalReport(
     val metrics: EvalMetrics,
     val breakdown: List<BreakdownRow>
 ) {
-    /** Positive attempts (played == expected) that were not accepted on the first try. */
+    /** Positive attempts (label set == expected set) that were not accepted on the first try. */
     val failures: List<StepEvaluation> = steps.filter {
-        !it.noNoteCondition && it.step.labelMidi == it.step.expectedMidi && !it.firstTryCorrect
+        it.positive && !it.firstTryCorrect
     }
 
-    /** Wrong-note attempts, silence and noise. These test false advances / attribution. */
+    /** Wrong-set, silence and noise attempts. These test false advances / attribution. */
     val negativeAttempts: List<StepEvaluation> = steps.filter {
-        it.noNoteCondition || it.step.labelMidi != it.step.expectedMidi
+        !it.positive
+    }
+
+    /** Complete positive attempts that also reported notes outside the chart set. */
+    val extraNotePositives: List<StepEvaluation> = steps.filter {
+        it.firstTryCorrect && it.extraNotes.isNotEmpty()
     }
 }
 
@@ -131,10 +179,12 @@ object Evaluator {
         "octaves",
         "fifths",
         "thirds",
+        "chords",
         "wrong",
         "silence",
         "noise"
     )
+    private val chordSizeOrder = listOf("1", "2", "3-4", "5+")
 
     fun evaluate(
         manifestPath: Path,
@@ -172,20 +222,20 @@ object Evaluator {
 
     fun metricsFor(steps: List<StepEvaluation>): EvalMetrics {
         val accepted = steps.filter { it.event != null }
-        val positiveSteps = steps.filter {
-            !it.noNoteCondition && it.step.labelMidi == it.step.expectedMidi
-        }
+        val positiveSteps = steps.filter { it.positive }
         val firstTryCorrect = steps.count { it.firstTryCorrect }
         val wrongSteps = accepted.filter { it.event?.decision == Decision.WRONG }
         val wrongAttribution = wrongSteps.count { it.wrongAttribution }
-        val eligibleFalseAdvance = steps.filter {
-            it.noNoteCondition || it.step.labelMidi != it.step.expectedMidi
-        }
+        val eligibleFalseAdvance = steps.filter { !it.positive }
         val falseAdvance = eligibleFalseAdvance.count { it.falseAdvance }
         val acceptedNoteSteps = accepted.filter { !it.noNoteCondition }
         val octaveErrors = acceptedNoteSteps.count { it.octaveError }
         val latencies = accepted.mapNotNull { it.latencyMs }.sorted()
         val (wilsonLow, wilsonHigh) = wilsonInterval(firstTryCorrect, positiveSteps.size)
+        val expectedToneTotal = positiveSteps.sumOf { it.expectedCount }
+        val expectedToneDetected = positiveSteps.sumOf { step ->
+            step.detectedSet.count { it in step.expectedSet }
+        }
 
         return EvalMetrics(
             totalSteps = steps.size,
@@ -207,7 +257,10 @@ object Evaluator {
             octaveErrors = octaveErrors,
             octaveErrorRate = ratio(octaveErrors, acceptedNoteSteps.size),
             latencyP50Ms = percentile(latencies, 50.0),
-            latencyP95Ms = percentile(latencies, 95.0)
+            latencyP95Ms = percentile(latencies, 95.0),
+            expectedToneTotal = expectedToneTotal,
+            expectedToneDetected = expectedToneDetected,
+            toneRecall = ratio(expectedToneDetected, expectedToneTotal)
         )
     }
 
@@ -231,10 +284,14 @@ object Evaluator {
                 "(${percent(m.firstTryCorrectRate)}; Wilson 95% ${percent(m.firstTryWilsonLow)}-${percent(m.firstTryWilsonHigh)}) |"
         )
         appendLine(
+            "| Chord-tone recall (positive attempts) | ${m.expectedToneDetected} / " +
+                "${m.expectedToneTotal} (${percent(m.toneRecall)}) |"
+        )
+        appendLine(
             "| Wrong-note / silence / noise steps | ${m.totalSteps - m.positiveSteps} |"
         )
         appendLine(
-            "| Wrong attribution (WRONG named == label) | ${m.wrongAttribution} / " +
+            "| Wrong attribution (WRONG detected contains label set) | ${m.wrongAttribution} / " +
                 "${m.wrongDecisions} WRONG decisions (${percent(m.wrongAttributionRate)}) |"
         )
         appendLine(
@@ -262,22 +319,48 @@ object Evaluator {
         appendBreakdown(this, "Kind", "kind", report.breakdown.filter {
             it.dimension == "kind"
         })
+        appendBreakdown(this, "Chord size", "chord_size", report.breakdown.filter {
+            it.dimension == "chord_size"
+        })
 
         appendLine("## Failures")
         appendLine()
         if (report.failures.isEmpty()) {
             appendLine("None.")
         } else {
-            appendLine("| Clip | Step | Onset ms | Expected | Label | Decision | Detected | Latency ms | Reason |")
-            appendLine("|---|---:|---:|---:|---:|---|---:|---:|---|")
+            appendLine(
+                "| Clip | Step | Onset ms | Expected | Label | Decision | Detected | " +
+                    "Missing | Extra | Latency ms | Reason |"
+            )
+            appendLine("|---|---:|---:|---|---|---|---|---|---|---:|---|")
             for (failure in report.failures) {
                 appendLine(
                     "| ${escapeMarkdown(failure.clip.id)} | ${failure.stepIndex} | " +
-                        "${format(failure.step.onsetMs)} | ${failure.step.expectedMidi} | " +
-                        "${failure.step.labelMidi} | ${failure.decision.name.lowercase()} | " +
-                        "${failure.event?.detectedMidi ?: "-"} | " +
-                        "${millis(failure.latencyMs)} | " +
+                        "${format(failure.step.onsetMs)} | ${formatSet(failure.expectedNotes)} | " +
+                        "${formatSet(failure.labelNotes)} | ${failure.decision.name.lowercase()} | " +
+                        "${formatSet(failure.detectedNotes)} | ${formatSet(failure.missingNotes)} | " +
+                        "${formatSet(failure.extraNotes)} | ${millis(failure.latencyMs)} | " +
                         "${escapeMarkdown(failure.failureReason ?: "")} |"
+                )
+            }
+        }
+        appendLine()
+
+        appendLine("## Positive attempts with extra notes")
+        appendLine()
+        if (report.extraNotePositives.isEmpty()) {
+            appendLine("None.")
+        } else {
+            appendLine(
+                "| Clip | Step | Expected | Label | Decision | Detected | Missing | Extra |"
+            )
+            appendLine("|---|---:|---|---|---|---|---|---|")
+            for (attempt in report.extraNotePositives) {
+                appendLine(
+                    "| ${escapeMarkdown(attempt.clip.id)} | ${attempt.stepIndex} | " +
+                        "${formatSet(attempt.expectedNotes)} | ${formatSet(attempt.labelNotes)} | " +
+                        "${attempt.decision.name.lowercase()} | ${formatSet(attempt.detectedNotes)} | " +
+                        "${formatSet(attempt.missingNotes)} | ${formatSet(attempt.extraNotes)} |"
                 )
             }
         }
@@ -288,14 +371,16 @@ object Evaluator {
         if (report.negativeAttempts.isEmpty()) {
             appendLine("None.")
         } else {
-            appendLine("| Clip | Step | Expected | Label | Decision | Detected | False advance |")
-            appendLine("|---|---:|---:|---:|---|---:|---|")
+            appendLine(
+                "| Clip | Step | Expected | Label | Decision | Detected | Missing | Extra | False advance |"
+            )
+            appendLine("|---|---:|---|---|---|---|---|---|---|")
             for (attempt in report.negativeAttempts) {
                 appendLine(
                     "| ${escapeMarkdown(attempt.clip.id)} | ${attempt.stepIndex} | " +
-                        "${attempt.step.expectedMidi} | ${attempt.step.labelMidi} | " +
-                        "${attempt.decision.name.lowercase()} | " +
-                        "${attempt.event?.detectedMidi ?: "-"} | " +
+                        "${formatSet(attempt.expectedNotes)} | ${formatSet(attempt.labelNotes)} | " +
+                        "${attempt.decision.name.lowercase()} | ${formatSet(attempt.detectedNotes)} | " +
+                        "${formatSet(attempt.missingNotes)} | ${formatSet(attempt.extraNotes)} | " +
                         "${if (attempt.falseAdvance) "YES" else "no"} |"
                 )
             }
@@ -327,7 +412,14 @@ object Evaluator {
             "wrong_attribution",
             "octave_error",
             "latency_ms",
-            "failure_reason"
+            "failure_reason",
+            "expected_midis",
+            "label_midis",
+            "detected_midis",
+            "missing_midis",
+            "extra_midis",
+            "expected_count",
+            "detected_count"
         ).joinToString(",")
         for (step in report.steps) {
             lines += listOf(
@@ -340,13 +432,20 @@ object Evaluator {
                 step.step.expectedMidi.toString(),
                 step.step.labelMidi.toString(),
                 step.decision.name.lowercase(),
-                step.event?.detectedMidi?.toString() ?: "",
+                (step.event?.detectedMidi ?: step.detectedNotes.firstOrNull())?.toString() ?: "",
                 step.firstTryCorrect.toString(),
                 step.falseAdvance.toString(),
                 step.wrongAttribution.toString(),
                 step.octaveError.toString(),
                 step.latencyMs?.let { format(it) } ?: "",
-                step.failureReason ?: ""
+                step.failureReason ?: "",
+                formatSet(step.expectedNotes),
+                formatSet(step.labelNotes),
+                formatSet(step.detectedNotes),
+                formatSet(step.missingNotes),
+                formatSet(step.extraNotes),
+                step.expectedCount.toString(),
+                step.detectedCount.toString()
             ).joinToString(",") { csvEscape(it) }
         }
         Files.writeString(path, lines.joinToString("\n", postfix = "\n"))
@@ -355,11 +454,12 @@ object Evaluator {
     private fun buildBreakdown(steps: List<StepEvaluation>): List<BreakdownRow> {
         val rows = ArrayList<BreakdownRow>()
         addGroup(rows, steps, "register", registerOrder) { step ->
-            if (step.noNoteCondition) null else registerFor(step.step.labelMidi)
+            if (step.noNoteCondition) null else step.labelNotes.minOrNull()?.let(::registerFor)
         }
         addGroup(rows, steps, "condition", conditionOrder) { it.clip.condition }
         addGroup(rows, steps, "dynamic", dynamicOrder) { it.clip.dynamics }
         addGroup(rows, steps, "kind", kindOrder) { it.clip.kind }
+        addGroup(rows, steps, "chord_size", chordSizeOrder) { chordSizeFor(it.chordSize) }
         return rows
     }
 
@@ -394,20 +494,29 @@ object Evaluator {
             return
         }
         output.appendLine(
-            "| $title | Steps | Decisions | First-try correct | False advance | Octave | p95 latency |"
+            "| $title | Steps | Decisions | First-try correct | Tone recall | " +
+                "False advance | Octave | p95 latency |"
         )
-        output.appendLine("|---|---:|---:|---:|---:|---:|---:|")
+        output.appendLine("|---|---:|---:|---:|---:|---:|---:|---:|")
         for (row in rows) {
             val m = row.metrics
             output.appendLine(
                 "| ${escapeMarkdown(row.label)} | ${m.totalSteps} | ${m.decisions} | " +
                     "${percent(m.firstTryCorrectRate)} (${m.firstTryCorrect}/${m.positiveSteps}) | " +
+                    "${percent(m.toneRecall)} (${m.expectedToneDetected}/${m.expectedToneTotal}) | " +
                     "${percent(m.falseAdvanceRate)} (${m.falseAdvance}/${m.falseAdvanceEligible}) | " +
                     "${percent(m.octaveErrorRate)} (${m.octaveErrors}/${m.acceptedNoteDecisions}) | " +
                     "${millis(m.latencyP95Ms)} |"
             )
         }
         output.appendLine()
+    }
+
+    private fun chordSizeFor(expectedCount: Int): String = when {
+        expectedCount <= 1 -> "1"
+        expectedCount == 2 -> "2"
+        expectedCount <= 4 -> "3-4"
+        else -> "5+"
     }
 
     private fun registerFor(midi: Int): String = when {
@@ -443,6 +552,9 @@ object Evaluator {
         ) / denominator
         return max(0.0, centre - margin) to minOf(1.0, centre + margin)
     }
+
+    private fun formatSet(notes: Collection<Int>): String =
+        notes.joinToString(separator = ", ", prefix = "[", postfix = "]")
 
     private fun percent(value: Double): String = String.format(java.util.Locale.ROOT, "%.1f%%", value * 100.0)
 

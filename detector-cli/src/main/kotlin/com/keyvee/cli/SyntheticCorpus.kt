@@ -26,6 +26,7 @@ object SyntheticCorpus {
         "octaves",
         "fifths",
         "thirds",
+        "chords",
         "wrong",
         "silence",
         "noise",
@@ -62,6 +63,7 @@ object SyntheticCorpus {
         if ("octaves" in selected) generator.generatePairs("octaves", octavePairs())
         if ("fifths" in selected) generator.generatePairs("fifths", fifthPairs())
         if ("thirds" in selected) generator.generatePairs("thirds", majorThirdPairs())
+        if ("chords" in selected) generator.generateChords()
         if ("wrong" in selected) generator.generateWrongNotes()
         if ("silence" in selected) generator.generateSilence()
         if ("noise" in selected) generator.generateNoise()
@@ -171,6 +173,56 @@ object SyntheticCorpus {
             )
         }
 
+        fun generateChords() {
+            val chords = listOf(
+                ChordSpec("c_major", listOf(60, 64, 67), "mf"),
+                ChordSpec("a_minor", listOf(57, 60, 64), "mf"),
+                ChordSpec("g_major", listOf(55, 59, 62), "mf"),
+                ChordSpec("f_major", listOf(53, 57, 60), "mf"),
+                ChordSpec("d_minor", listOf(50, 53, 57), "mf"),
+                ChordSpec("e_major", listOf(52, 56, 59), "mf"),
+                ChordSpec("c3_major", listOf(48, 52, 55), "mf"),
+                ChordSpec("c5_major", listOf(72, 76, 79), "mf"),
+                ChordSpec("open_fifth", listOf(48, 55), "mf"),
+                ChordSpec("octave", listOf(48, 60), "mf"),
+                ChordSpec("c_major", listOf(60, 64, 67), "p"),
+                ChordSpec("c_major", listOf(60, 64, 67), "f"),
+                ChordSpec("g_major", listOf(55, 59, 62), "p"),
+                ChordSpec("g_major", listOf(55, 59, 62), "f"),
+                ChordSpec("d_minor", listOf(50, 53, 57), "mf", CONDITION_NOISY)
+            )
+            for (chord in chords) {
+                addChord(chord)
+            }
+        }
+
+        private fun addChord(chord: ChordSpec) {
+            val midis = chord.midis
+            addClip(
+                id = "chord_${chord.name}_${chord.dynamic}_${chord.condition}",
+                condition = chord.condition,
+                dynamic = chord.dynamic,
+                kind = "chords",
+                durationMs = CHORD_CLIP_MS,
+                steps = listOf(chordStep(midis, midis, CHORD_ONSET_MS))
+            ) { samples, clipSeed ->
+                for ((index, midi) in midis.withIndex()) {
+                    addNote(
+                        samples = samples,
+                        onsetMs = CHORD_ONSET_MS,
+                        midi = midi,
+                        dynamic = chord.dynamic,
+                        seed = mixSeed(clipSeed, index.toLong(), midi.toLong()),
+                        durationMs = CHORD_DURATION_MS,
+                        amplitudeJitterDb = 0.0,
+                        randomizePhase = false,
+                        harmonicCount = CHORD_HARMONICS,
+                        harmonicExponent = CHORD_HARMONIC_EXPONENT
+                    )
+                }
+            }
+        }
+
         fun generateSilence() {
             addClip(
                 id = "silence_2s",
@@ -275,7 +327,11 @@ object SyntheticCorpus {
         midi: Int,
         dynamic: String,
         seed: Long,
-        durationMs: Double = 1_000.0
+        durationMs: Double = 1_000.0,
+        amplitudeJitterDb: Double = 3.0,
+        randomizePhase: Boolean = true,
+        harmonicCount: Int = 20,
+        harmonicExponent: Double = 0.8
     ) {
         val onsetSample = (onsetMs * SAMPLE_RATE / 1_000.0).roundToInt()
         if (onsetSample >= samples.size) return
@@ -302,14 +358,18 @@ object SyntheticCorpus {
             else -> 1.40
         }
 
-        for (harmonic in 1..20) {
+        for (harmonic in 1..harmonicCount) {
             val frequency = harmonic * f0 * sqrt(1.0 + inharmonicity * harmonic * harmonic)
             if (frequency >= SAMPLE_RATE / 2.0) continue
 
-            val randomDb = random.nextDouble(-3.0, 3.0)
-            val amplitude = Math.pow(harmonic.toDouble(), -0.8) *
+            val randomDb = if (amplitudeJitterDb > 0.0) {
+                random.nextDouble(-amplitudeJitterDb, amplitudeJitterDb)
+            } else {
+                0.0
+            }
+            val amplitude = Math.pow(harmonic.toDouble(), -harmonicExponent) *
                 Math.pow(10.0, randomDb / 20.0)
-            val phase = random.nextDouble(0.0, 2.0 * PI)
+            val phase = if (randomizePhase) random.nextDouble(0.0, 2.0 * PI) else 0.0
             val tau = baseTau / (1.0 + 0.28 * (harmonic - 1))
             val decayStep = exp(-1.0 / (tau * SAMPLE_RATE))
             val omega = 2.0 * PI * frequency / SAMPLE_RATE
@@ -370,6 +430,39 @@ object SyntheticCorpus {
 
     private fun step(expected: Int, label: Int, onsetMs: Double): ManifestStep =
         ManifestStep(expectedMidi = expected, labelMidi = label, onsetMs = onsetMs)
+
+    private class ChordSpec(
+        val name: String,
+        notes: List<Int>,
+        val dynamic: String,
+        val condition: String = CONDITION_CLEAN
+    ) {
+        val midis: List<Int> = notes.sorted().distinct()
+
+        init {
+            require(this.midis.size >= 2) { "Chord $name must contain at least two notes" }
+        }
+    }
+
+    private fun chordStep(expected: List<Int>, label: List<Int>, onsetMs: Double): ManifestStep {
+        val expectedNotes = expected.sorted().distinct()
+        val labelNotes = label.sorted().distinct()
+        require(expectedNotes.isNotEmpty()) { "Chord expected notes must not be empty" }
+        require(labelNotes.isNotEmpty()) { "Chord label notes must not be empty" }
+        return ManifestStep(
+            expectedMidi = expectedNotes.first(),
+            labelMidi = labelNotes.first(),
+            expectedMidis = expectedNotes,
+            labelMidis = labelNotes,
+            onsetMs = onsetMs
+        )
+    }
+
+    private const val CHORD_ONSET_MS = 300.0
+    private const val CHORD_DURATION_MS = 1_400.0
+    private const val CHORD_CLIP_MS = 1_800.0
+    private const val CHORD_HARMONICS = 20
+    private const val CHORD_HARMONIC_EXPONENT = 0.8
 
     private fun octavePairs(): List<Pair<Int, Int>> = listOf(
         48 to 60,

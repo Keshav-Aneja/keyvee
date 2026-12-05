@@ -27,8 +27,28 @@ data class ManifestClip(
 data class ManifestStep(
     val expectedMidi: Int,
     val labelMidi: Int,
-    val onsetMs: Double = 100.0
-)
+    val onsetMs: Double = 100.0,
+    val expectedMidis: List<Int> = emptyList(),
+    val labelMidis: List<Int> = emptyList()
+) {
+    fun expectedNotes(): IntArray =
+        if (expectedMidis.isNotEmpty()) {
+            expectedMidis.toIntArray()
+        } else {
+            intArrayOf(expectedMidi)
+        }
+
+    fun labelNotes(): IntArray =
+        if (labelMidis.isNotEmpty()) {
+            labelMidis.toIntArray()
+        } else {
+            intArrayOf(labelMidi)
+        }
+
+    companion object {
+        const val MAX_NOTES = 12
+    }
+}
 
 object ManifestIo {
     val json: Json = Json {
@@ -83,8 +103,43 @@ object ManifestIo {
                 require(step.labelMidi in 0..127) {
                     "Clip ${clip.id} step $index labelMidi must be in 0..127"
                 }
+                validateNotes(
+                    clipId = clip.id,
+                    stepIndex = index,
+                    field = "expectedMidis",
+                    notes = step.expectedMidis,
+                    scalar = step.expectedMidi
+                )
+                validateNotes(
+                    clipId = clip.id,
+                    stepIndex = index,
+                    field = "labelMidis",
+                    notes = step.labelMidis,
+                    scalar = step.labelMidi
+                )
                 previousOnset = step.onsetMs
             }
+        }
+    }
+
+    private fun validateNotes(
+        clipId: String,
+        stepIndex: Int,
+        field: String,
+        notes: List<Int>,
+        scalar: Int
+    ) {
+        if (notes.isEmpty()) return
+        require(notes.size <= ManifestStep.MAX_NOTES) {
+            "Clip $clipId step $stepIndex $field may contain at most " +
+                "${ManifestStep.MAX_NOTES} notes"
+        }
+        require(notes.all { it in 0..127 }) {
+            "Clip $clipId step $stepIndex $field values must be in 0..127"
+        }
+        val lowest = notes.min()
+        require(scalar == lowest) {
+            "Clip $clipId step $stepIndex $field scalar $scalar must equal the lowest note $lowest"
         }
     }
 }

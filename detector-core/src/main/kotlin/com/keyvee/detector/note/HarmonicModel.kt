@@ -27,6 +27,10 @@ class HarmonicModel(private val config: DetectorConfig) {
         return config.noteFrameSize(expectedMidi)
     }
 
+    fun noteFrameSize(expectedMidis: IntArray): Int {
+        return config.noteFrameSize(expectedMidis)
+    }
+
     fun harmonicCount(midi: Int): Int {
         return config.harmonicsFor(midi)
     }

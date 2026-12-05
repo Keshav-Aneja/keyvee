@@ -12,7 +12,8 @@ data class CandidateScore(
     val coverage: Double,
     val explained: Double,
     val rank: Double,
-    val assignedHarmonics: Int
+    val assignedHarmonics: Int,
+    val earlyCoverage: Double = 0.0
 )
 
 class HarmonicAssignment(private val config: DetectorConfig, private val model: HarmonicModel) {
@@ -31,9 +32,12 @@ class HarmonicAssignment(private val config: DetectorConfig, private val model: 
         var weightedNoise = 0.0
         var explainedPower = 0.0
         var assignedHarmonics = 0
+        var earlyTotalWeight = 0.0
+        var earlyAssignedWeight = 0.0
 
         for (partial in partials) {
             totalWeight += partial.weight
+            if (partial.harmonic <= config.earlyHarmonics) earlyTotalWeight += partial.weight
             weightedNoise += partial.weight * noiseAt(partial.frequencyHz)
 
             val toleranceHz = partial.tolerance * partial.frequencyHz
@@ -52,6 +56,9 @@ class HarmonicAssignment(private val config: DetectorConfig, private val model: 
                 peakAssigned[closestIndex] = true
                 val peakPower = peaks[closestIndex].power
                 assignedWeight += partial.weight
+                if (partial.harmonic <= config.earlyHarmonics) {
+                    earlyAssignedWeight += partial.weight
+                }
                 weightedExcess += partial.weight * peakPower
                 explainedPower += peakPower
                 assignedHarmonics++
@@ -62,6 +69,11 @@ class HarmonicAssignment(private val config: DetectorConfig, private val model: 
             (weightedExcess + Db.EPS) / (weightedNoise + Db.EPS)
         )
         val coverage = if (totalWeight > 0.0) assignedWeight / totalWeight else 0.0
+        val earlyCoverage = if (earlyTotalWeight > 0.0) {
+            earlyAssignedWeight / earlyTotalWeight
+        } else {
+            coverage
+        }
 
         val totalPower = max(0.0, totalPeakPower)
         val explainedPowerClamped = explainedPower.coerceIn(0.0, totalPower)
@@ -88,7 +100,8 @@ class HarmonicAssignment(private val config: DetectorConfig, private val model: 
             coverage = coverage,
             explained = explained,
             rank = rank,
-            assignedHarmonics = assignedHarmonics
+            assignedHarmonics = assignedHarmonics,
+            earlyCoverage = earlyCoverage
         )
     }
 }

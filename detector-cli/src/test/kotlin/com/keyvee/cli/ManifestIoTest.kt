@@ -1,6 +1,8 @@
 package com.keyvee.cli
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -84,4 +86,92 @@ class ManifestIoTest {
         assertTrue(text.contains("\"onsetMs\": 100.0"))
         assertEquals(manifest, parsed)
     }
+
+    @Test
+    fun `parses polyphonic note sets with scalar compatibility`() {
+        val manifestPath = tempDir.resolve("poly.json")
+        Files.writeString(
+            manifestPath,
+            """
+            {
+              "version": 1,
+              "clips": [
+                {
+                  "id": "triad",
+                  "path": "audio/triad.wav",
+                  "condition": "clean",
+                  "dynamic": "mf",
+                  "kind": "chords",
+                  "steps": [
+                    {
+                      "expectedMidi": 60,
+                      "labelMidi": 60,
+                      "expectedMidis": [60, 64, 67],
+                      "labelMidis": [60, 64, 67]
+                    },
+                    {
+                      "expectedMidi": 48,
+                      "labelMidi": 48
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val notes = ManifestIo.read(manifestPath).clips.single().steps
+        val chord = notes[0]
+
+        assertEquals(listOf(60, 64, 67), chord.expectedMidis)
+        assertEquals(listOf(60, 64, 67), chord.labelMidis)
+        assertArrayEquals(intArrayOf(60, 64, 67), chord.expectedNotes())
+        assertArrayEquals(intArrayOf(60, 64, 67), chord.labelNotes())
+        assertArrayEquals(intArrayOf(48), notes[1].expectedNotes())
+        assertArrayEquals(intArrayOf(48), notes[1].labelNotes())
+    }
+
+    @Test
+    fun `rejects incompatible or out-of-range polyphonic note sets`() {
+        val wrongScalar = ManifestStep(
+            expectedMidi = 60,
+            labelMidi = 60,
+            expectedMidis = listOf(64, 67)
+        )
+        val outOfRange = ManifestStep(
+            expectedMidi = 60,
+            labelMidi = 60,
+            expectedMidis = listOf(60, 128)
+        )
+        val tooMany = ManifestStep(
+            expectedMidi = 60,
+            labelMidi = 60,
+            expectedMidis = (60..72).toList()
+        )
+        val wrongLabelScalar = ManifestStep(
+            expectedMidi = 60,
+            labelMidi = 64,
+            labelMidis = listOf(65, 67)
+        )
+
+        for (step in listOf(wrongScalar, outOfRange, tooMany, wrongLabelScalar)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ManifestIo.validate(manifestWith(step))
+            }
+        }
+    }
+
+    private fun manifestWith(step: ManifestStep): ManifestFile =
+        ManifestFile(
+            clips = listOf(
+                ManifestClip(
+                    id = "invalid",
+                    path = "audio/invalid.wav",
+                    condition = "clean",
+                    dynamics = "mf",
+                    kind = "chords",
+                    steps = listOf(step)
+                )
+            )
+        )
 }

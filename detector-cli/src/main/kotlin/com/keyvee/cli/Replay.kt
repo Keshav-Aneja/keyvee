@@ -42,7 +42,7 @@ object Replay {
             .sortedWith(compareBy({ it.value.onsetMs }, { it.index }))
             .map { IndexedStep(it.index, it.value) }
         val initial = ordered.firstOrNull()
-        engine.setExpected(initial?.step?.expectedMidi ?: 60)
+        engine.setExpected(initial?.step?.expectedNotes() ?: intArrayOf(60))
         engine.setArmed(true)
 
         var nextStep = if (initial == null) 0 else 1
@@ -54,7 +54,7 @@ object Replay {
                 nextStep < ordered.size &&
                 onsetSample(ordered[nextStep].step, wav.sampleRate) <= samplePosition
             ) {
-                engine.setExpected(ordered[nextStep].step.expectedMidi)
+                engine.setExpected(ordered[nextStep].step.expectedNotes())
                 nextStep++
             }
 

@@ -16,15 +16,22 @@ object ConfigSweep {
         "noteFrameHigh",
         "noteFrameLow",
         "lowNoteBoundaryMidi",
+        "polyphonicLowChordBoundaryMidi",
+        "polyphonicHighRegisterMidi",
         "harmonics",
         "lowNoteHarmonics",
+        "earlyHarmonics",
+        "softCheckConfirmations",
         "candidateRadius",
         "minMidi",
         "maxMidi",
+        "accompanimentProbeMinSemitones",
+        "accompanimentProbeMaxSemitones",
         "onsetBandsPerOctave",
         "onsetDiffFrames",
         "onsetMedianFrames",
-        "maxPeaks"
+        "maxPeaks",
+        "maxExpectedNotes"
     )
 
     private val doubleFields = setOf(
@@ -32,6 +39,17 @@ object ConfigSweep {
         "noteThresholdDb",
         "coverageMin",
         "explainedMin",
+        "polyphonicExplainedFloor",
+        "polyphonicToneCoverageMin",
+        "polyphonicHighToneCoverageMin",
+        "polyphonicOctaveToneCoverageMin",
+        "polyphonicOctaveEarlyCoverageMin",
+        "polyphonicToneExplainedMin",
+        "softCheckStartDelayMs",
+        "softCheckPeriodMs",
+        "softCheckCoverageMin",
+        "softCheckExplainedMin",
+        "octaveAccompanimentExplainedMin",
         "marginDb",
         "confidentMarginDb",
         "strongExpectedCoverageMin",
@@ -44,6 +62,7 @@ object ConfigSweep {
         "onsetRefractoryMs",
         "cooldownCorrectMs",
         "cooldownWrongMs",
+        "cooldownPartialChordMs",
         "settleMs",
         "windowLookbackMs",
         "referenceGapMs",
@@ -111,19 +130,37 @@ object ConfigSweep {
             "noteFrameHigh" -> config.copy(noteFrameHigh = value.toInt())
             "noteFrameLow" -> config.copy(noteFrameLow = value.toInt())
             "lowNoteBoundaryMidi" -> config.copy(lowNoteBoundaryMidi = value.toInt())
+            "polyphonicLowChordBoundaryMidi" -> config.copy(polyphonicLowChordBoundaryMidi = value.toInt())
+            "polyphonicHighRegisterMidi" -> config.copy(polyphonicHighRegisterMidi = value.toInt())
             "harmonics" -> config.copy(harmonics = value.toInt())
             "lowNoteHarmonics" -> config.copy(lowNoteHarmonics = value.toInt())
+            "earlyHarmonics" -> config.copy(earlyHarmonics = value.toInt())
+            "softCheckConfirmations" -> config.copy(softCheckConfirmations = value.toInt())
             "candidateRadius" -> config.copy(candidateRadius = value.toInt())
             "minMidi" -> config.copy(minMidi = value.toInt())
             "maxMidi" -> config.copy(maxMidi = value.toInt())
+            "accompanimentProbeMinSemitones" -> config.copy(accompanimentProbeMinSemitones = value.toInt())
+            "accompanimentProbeMaxSemitones" -> config.copy(accompanimentProbeMaxSemitones = value.toInt())
+            "octaveAccompanimentExplainedMin" -> config.copy(octaveAccompanimentExplainedMin = value)
             "onsetBandsPerOctave" -> config.copy(onsetBandsPerOctave = value.toInt())
             "onsetDiffFrames" -> config.copy(onsetDiffFrames = value.toInt())
             "onsetMedianFrames" -> config.copy(onsetMedianFrames = value.toInt())
             "maxPeaks" -> config.copy(maxPeaks = value.toInt())
+            "maxExpectedNotes" -> config.copy(maxExpectedNotes = value.toInt())
             "inharmonicityB" -> config.copy(inharmonicityB = value)
             "noteThresholdDb" -> config.copy(noteThresholdDb = value)
             "coverageMin" -> config.copy(coverageMin = value)
             "explainedMin" -> config.copy(explainedMin = value)
+            "polyphonicExplainedFloor" -> config.copy(polyphonicExplainedFloor = value)
+            "polyphonicToneCoverageMin" -> config.copy(polyphonicToneCoverageMin = value)
+            "polyphonicHighToneCoverageMin" -> config.copy(polyphonicHighToneCoverageMin = value)
+            "polyphonicOctaveToneCoverageMin" -> config.copy(polyphonicOctaveToneCoverageMin = value)
+            "polyphonicOctaveEarlyCoverageMin" -> config.copy(polyphonicOctaveEarlyCoverageMin = value)
+            "polyphonicToneExplainedMin" -> config.copy(polyphonicToneExplainedMin = value)
+            "softCheckStartDelayMs" -> config.copy(softCheckStartDelayMs = value)
+            "softCheckPeriodMs" -> config.copy(softCheckPeriodMs = value)
+            "softCheckCoverageMin" -> config.copy(softCheckCoverageMin = value)
+            "softCheckExplainedMin" -> config.copy(softCheckExplainedMin = value)
             "marginDb" -> config.copy(marginDb = value)
             "confidentMarginDb" -> config.copy(confidentMarginDb = value)
             "strongExpectedCoverageMin" -> config.copy(strongExpectedCoverageMin = value)
@@ -136,6 +173,7 @@ object ConfigSweep {
             "onsetRefractoryMs" -> config.copy(onsetRefractoryMs = value)
             "cooldownCorrectMs" -> config.copy(cooldownCorrectMs = value)
             "cooldownWrongMs" -> config.copy(cooldownWrongMs = value)
+            "cooldownPartialChordMs" -> config.copy(cooldownPartialChordMs = value)
             "settleMs" -> config.copy(settleMs = value)
             "windowLookbackMs" -> config.copy(windowLookbackMs = value)
             "referenceGapMs" -> config.copy(referenceGapMs = value)

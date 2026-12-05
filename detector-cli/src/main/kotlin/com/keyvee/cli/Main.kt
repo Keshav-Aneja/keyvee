@@ -58,20 +58,18 @@ private fun dispatch(
         "analyze" -> {
             checkOptions(options, setOf("wav", "expected", "json", "label", "onset-ms"))
             val wav = Path.of(requireOption(options, "wav"))
-            val expected = requireInt(options, "expected")
+            val expected = parseMidiSet(requireOption(options, "expected"), "--expected")
             val label = options["label"]?.let {
-                it.toIntOrNull() ?: throw IllegalArgumentException("--label must be an integer")
+                parseMidiSet(it, "--label")
             } ?: expected
             val onsetMs = options["onset-ms"]?.let {
                 it.toDoubleOrNull() ?: throw IllegalArgumentException("--onset-ms must be a number")
             } ?: 100.0
             require(onsetMs >= 0.0) { "--onset-ms must be non-negative" }
-            requireMidi(expected, "--expected")
-            requireMidi(label, "--label")
             AnalyzeCommand.run(
                 wavPath = wav,
-                expectedMidi = expected,
-                labelMidi = label,
+                expectedMidis = expected,
+                labelMidis = label,
                 onsetMs = onsetMs,
                 jsonPath = options["json"]?.let { Path.of(it) },
                 out = out
@@ -182,18 +180,29 @@ private fun checkOptions(options: Map<String, String>, allowed: Set<String>) {
 private fun requireOption(options: Map<String, String>, name: String): String =
     options[name] ?: throw IllegalArgumentException("Missing required option --$name")
 
-private fun requireInt(options: Map<String, String>, name: String): Int {
-    val raw = requireOption(options, name)
-    return raw.toIntOrNull() ?: throw IllegalArgumentException("--$name must be an integer")
-}
-
 private fun requireDouble(options: Map<String, String>, name: String): Double {
     val raw = requireOption(options, name)
     return raw.toDoubleOrNull() ?: throw IllegalArgumentException("--$name must be a number")
 }
 
-private fun requireMidi(value: Int, option: String) {
-    require(value in 0..127) { "$option must be a MIDI value in 0..127" }
+internal fun parseMidiSet(raw: String, option: String): IntArray {
+    val parts = raw.split(',').map { it.trim() }
+    require(parts.isNotEmpty() && parts.all { it.isNotEmpty() }) {
+        "$option must be a MIDI value or comma-separated MIDI values"
+    }
+    val values = parts.map { part ->
+        part.toIntOrNull() ?: throw IllegalArgumentException(
+            "$option must contain integers, got '$part'"
+        )
+    }
+    require(values.all { it in 0..127 }) {
+        "$option values must be MIDI values in 0..127"
+    }
+    val distinct = values.distinct()
+    require(distinct.size <= ManifestStep.MAX_NOTES) {
+        "$option may contain at most ${ManifestStep.MAX_NOTES} distinct notes"
+    }
+    return distinct.sorted().toIntArray()
 }
 
 private fun printUsage(out: PrintStream) {
@@ -202,8 +211,8 @@ private fun printUsage(out: PrintStream) {
         Keyvee JVM detector workbench
 
         Usage:
-          synth   --out <dir> [--cases scale,chromatic,repeats,octaves,fifths,thirds,wrong,silence,noise,notes] [--seed N]
-          analyze --wav <file> --expected <midi> [--json <out>] [--label <midi>] [--onset-ms N]
+          synth   --out <dir> [--cases scale,chromatic,repeats,octaves,fifths,thirds,chords,wrong,silence,noise,notes] [--seed N]
+          analyze --wav <file> --expected <midi[,midi...]> [--json <out>] [--label <midi[,midi...]>] [--onset-ms N]
           eval    --manifest <file> [--out <report.md>] [--csv <report.csv>]
           sweep   --manifest <file> --param <field> --from <a> --to <b> --step <c> [--out <report.md>]
           bench   --wav <file> [--repeat N]
