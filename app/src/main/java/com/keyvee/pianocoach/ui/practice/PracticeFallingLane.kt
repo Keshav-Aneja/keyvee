@@ -1,6 +1,7 @@
 package com.keyvee.pianocoach.ui.practice
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -29,8 +35,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.keyvee.chart.ChartNote
 import com.keyvee.pianocoach.ui.components.KeyVisual
+import com.keyvee.pianocoach.ui.components.PracticeOnNote
 import com.keyvee.pianocoach.ui.components.PianoWindow
 import com.keyvee.pianocoach.ui.components.keyVisualFor
+import com.keyvee.pianocoach.ui.components.practiceNoteColor
 import com.keyvee.pianocoach.ui.components.practiceSuccessColor
 
 private data class LaneBar(
@@ -69,10 +77,8 @@ internal fun PracticeFallingLane(
     val activeBar = LaneBar(activeNote.midi, activeNote, activeVisual, rank = 0)
     val laneBars = listOf(activeBar) + upcoming
     val slotCount = laneBars.size
-    val activeColor = MaterialTheme.colorScheme.primary
-    val upcomingColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
-    val onBarColor = MaterialTheme.colorScheme.onPrimary
     val successColor = practiceSuccessColor()
+    val barShape = RoundedCornerShape(12.dp)
 
     BoxWithConstraints(
         modifier = modifier
@@ -81,7 +87,7 @@ internal fun PracticeFallingLane(
             .testTag("practice_falling_lane")
     ) {
         val gap = if (compact) 6.dp else 8.dp
-        val preferredBarHeight = if (compact) 24.dp else 34.dp
+        val preferredBarHeight = if (compact) 38.dp else 56.dp
         val availableForSlots = (maxHeight - gap * (slotCount - 1)).coerceAtLeast(12.dp)
         val barHeight = minOf(preferredBarHeight, availableForSlots / slotCount)
         val slot = barHeight + gap
@@ -94,7 +100,7 @@ internal fun PracticeFallingLane(
             if (visual.isBlack) {
                 visual.widthFraction * 0.92f
             } else {
-                visual.widthFraction * 0.58f
+                visual.widthFraction * 0.82f
             }
 
         fun barLeft(visual: KeyVisual, widthFraction: Float): Dp =
@@ -104,6 +110,7 @@ internal fun PracticeFallingLane(
             val widthFraction = barWidthFraction(bar.visual)
             val top = activeTop - slot * bar.rank
             val isActive = bar.rank == 0
+            val barColor = practiceNoteColor(bar.rank)
             val noteName = midiToNoteName(bar.midi)
             val description = if (isActive) {
                 buildString {
@@ -120,16 +127,40 @@ internal fun PracticeFallingLane(
                     .offset(x = barLeft(bar.visual, widthFraction), y = top)
                     .width(laneWidth * widthFraction)
                     .height(barHeight)
+                    .shadow(
+                        elevation = if (isActive) 5.dp else 3.dp,
+                        shape = barShape,
+                        clip = false,
+                        ambientColor = barColor,
+                        spotColor = barColor
+                    )
+                    .drawBehind {
+                        val halo = if (isActive) 5.dp.toPx() else 3.dp.toPx()
+                        drawRoundRect(
+                            color = barColor.copy(alpha = if (isActive) 0.10f else 0.05f),
+                            topLeft = Offset(-halo, -halo),
+                            size = Size(
+                                width = size.width + halo * 2f,
+                                height = size.height + halo * 2f
+                            ),
+                            cornerRadius = CornerRadius(12.dp.toPx() + halo)
+                        )
+                    }
                     .semantics { contentDescription = description }
                     .testTag(if (isActive) "practice_active_note" else "practice_upcoming_note_${bar.rank}")
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (isActive) activeColor else upcomingColor),
+                    .clip(barShape)
+                    .background(barColor)
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = if (isActive) 0.55f else 0.28f),
+                        shape = barShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (laneWidth * widthFraction >= 28.dp) {
                     Text(
                         text = noteName,
-                        color = onBarColor,
+                        color = PracticeOnNote,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Clip
@@ -150,10 +181,17 @@ internal fun PracticeFallingLane(
                     .width(laneWidth * widthFraction)
                     .height(barHeight)
                     .graphicsLayer { alpha = successAlpha.coerceIn(0f, 1f) }
+                    .shadow(
+                        elevation = 4.dp,
+                        shape = barShape,
+                        clip = false,
+                        ambientColor = successColor,
+                        spotColor = successColor
+                    )
                     .semantics {
                         contentDescription = "Correct, ${midiToNoteName(successVisual.midi)}"
                     }
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(barShape)
                     .background(successColor),
                 contentAlignment = Alignment.Center
             ) {

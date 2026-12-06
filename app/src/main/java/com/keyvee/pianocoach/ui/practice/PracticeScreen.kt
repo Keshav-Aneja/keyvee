@@ -55,7 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -78,6 +80,9 @@ import com.keyvee.pianocoach.di.LocalAppContainer
 import com.keyvee.pianocoach.ui.components.PianoKeyboard
 import com.keyvee.pianocoach.ui.components.PianoLayout
 import com.keyvee.pianocoach.ui.components.PianoWindow
+import com.keyvee.pianocoach.ui.components.PracticeBackgroundBottom
+import com.keyvee.pianocoach.ui.components.PracticeBackgroundTop
+import com.keyvee.pianocoach.ui.components.PracticeHitLineColor
 import com.keyvee.pianocoach.ui.components.practiceSuccessColor
 import com.keyvee.pianocoach.ui.components.practiceSuccessContainerColor
 import com.keyvee.pianocoach.ui.components.practiceWarningColor
@@ -268,7 +273,11 @@ internal fun PracticeScreenContent(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(PracticeBackgroundTop, PracticeBackgroundBottom)
+                )
+            )
             .safeDrawingPadding()
             .testTag("practice_screen")
     ) {
@@ -500,6 +509,22 @@ private fun PracticeRuntime(
                             .fillMaxWidth()
                             .weight(1f)
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (tablet) 24.dp else 8.dp)
+                            .height(3.dp)
+                            .shadow(
+                                elevation = 10.dp,
+                                shape = RoundedCornerShape(50),
+                                clip = false,
+                                ambientColor = PracticeHitLineColor,
+                                spotColor = PracticeHitLineColor
+                            )
+                            .background(PracticeHitLineColor, RoundedCornerShape(50))
+                            .testTag("practice_hit_line")
+                    )
+                    Spacer(Modifier.height(if (tablet) 7.dp else 5.dp))
                     PianoKeyboard(
                         window = keyboardWindow,
                         expectedMidis = state.expectedMidis.toSet(),
@@ -593,7 +618,7 @@ private fun PracticeTopBar(
             )
             if (tablet) {
                 Text(
-                    text = "Wait mode · demo chart",
+                    text = "Wait mode",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1

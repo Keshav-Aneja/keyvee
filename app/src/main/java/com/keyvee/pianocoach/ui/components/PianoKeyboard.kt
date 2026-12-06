@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -26,7 +28,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.keyvee.pianocoach.ui.practice.midiToNoteName
 
 internal data class PianoWindow(
@@ -142,10 +146,9 @@ internal fun PianoKeyboard(
     modifier: Modifier = Modifier
 ) {
     val keyVisuals = remember(window) { window.keyVisuals() }
-    val colors = MaterialTheme.colorScheme
     val successColor = practiceSuccessColor()
     val wrongColor = practiceWarningColor()
-    val expectedOutline = colors.primary
+    val expectedOutline = PracticeGold
     val wrongPulse by rememberInfiniteTransition(label = "wrong-key-pulse")
         .animateFloat(
             initialValue = 0.35f,
@@ -157,10 +160,9 @@ internal fun PianoKeyboard(
             label = "wrong-key-alpha"
         )
 
-    val whiteKeyColor = Color(0xFFF7F3E8)
-    val whiteKeyBorder = Color(0xFF9E9B91)
-    val blackKeyColor = Color(0xFF1D201F)
-    val blackKeyBorder = Color(0xFF050606)
+    val whiteKeyColor = PracticeKeyboardWhite
+    val whiteKeyBorder = PracticeKeyboardWhiteEdge
+    val blackKeyColor = PracticeKeyboardBlack
 
     BoxWithConstraints(
         modifier = modifier
@@ -176,50 +178,64 @@ internal fun PianoKeyboard(
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val borderWidth = 1.dp.toPx()
-            val blackHeight = size.height * 0.62f
-            val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            val whiteKeyCount = keyVisuals.count { !it.isBlack }.coerceAtLeast(1)
+            val keyGap = (size.width / whiteKeyCount * 0.06f)
+                .coerceIn(1.dp.toPx(), 3.dp.toPx())
+            val whiteCorner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+            val blackCorner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+            val blackHeight = size.height * 0.64f
 
-            fun keyTop(midi: Int): Float = 0f
-            fun keyHeight(midi: Int): Float =
-                if (PianoLayout.isBlackKey(midi)) blackHeight else size.height
+            fun topLeftFor(visual: KeyVisual): Offset = Offset(
+                x = size.width * visual.leftFraction + keyGap / 2f,
+                y = 0f
+            )
+
+            fun sizeFor(visual: KeyVisual): Size = Size(
+                width = (size.width * visual.widthFraction - keyGap).coerceAtLeast(0f),
+                height = if (visual.isBlack) blackHeight else size.height
+            )
 
             fun drawKeyHighlight(visual: KeyVisual) {
-                val top = keyTop(visual.midi)
-                val height = keyHeight(visual.midi)
-                val topLeft = Offset(
-                    x = size.width * visual.leftFraction + borderWidth,
-                    y = top + borderWidth
-                )
-                val highlightSize = Size(
-                    width = (size.width * visual.widthFraction - borderWidth * 2f).coerceAtLeast(0f),
-                    height = (height - borderWidth * 2f).coerceAtLeast(0f)
-                )
+                val topLeft = topLeftFor(visual)
+                val highlightSize = sizeFor(visual)
+                val corner = if (visual.isBlack) blackCorner else whiteCorner
                 val isExpected = visual.midi in expectedMidis
                 if (isExpected) {
+                    val highlightColor =
+                        if (wrongFeedbackActive) wrongColor else expectedOutline
+                    val halo = 3.dp.toPx()
                     drawRoundRect(
-                        color = if (wrongFeedbackActive) {
-                            wrongColor.copy(alpha = wrongPulse)
-                        } else {
-                            colors.primaryContainer.copy(alpha = 0.92f)
-                        },
+                        color = highlightColor.copy(
+                            alpha = if (wrongFeedbackActive) {
+                                wrongPulse * 0.30f
+                            } else {
+                                0.22f
+                            }
+                        ),
+                        topLeft = Offset(
+                            x = (topLeft.x - halo).coerceAtLeast(0f),
+                            y = (topLeft.y - halo).coerceAtLeast(0f)
+                        ),
+                        size = Size(
+                            width = highlightSize.width + halo * 2f,
+                            height = highlightSize.height + halo * 2f
+                        ),
+                        cornerRadius = CornerRadius(corner.x + halo, corner.y + halo)
+                    )
+                    drawRoundRect(
+                        color = highlightColor.copy(
+                            alpha = if (visual.isBlack) 0.88f else 0.55f
+                        ),
                         topLeft = topLeft,
                         size = highlightSize,
                         cornerRadius = corner
                     )
                     drawRoundRect(
-                        color = if (wrongFeedbackActive) wrongColor else expectedOutline,
+                        color = highlightColor,
                         topLeft = topLeft,
                         size = highlightSize,
                         cornerRadius = corner,
                         style = Stroke(width = 2.dp.toPx())
-                    )
-                    drawCircle(
-                        color = if (wrongFeedbackActive) wrongColor else expectedOutline,
-                        radius = 3.dp.toPx(),
-                        center = Offset(
-                            x = topLeft.x + highlightSize.width / 2f,
-                            y = top + height - 9.dp.toPx()
-                        )
                     )
                 }
                 if (visual.midi == successMidi && successAlpha > 0f) {
@@ -240,50 +256,35 @@ internal fun PianoKeyboard(
             }
 
             keyVisuals.filterNot { it.isBlack }.forEach { visual ->
-                val topLeft = Offset(size.width * visual.leftFraction, 0f)
-                val keySize = Size(size.width * visual.widthFraction, size.height)
-                drawRect(
+                val topLeft = topLeftFor(visual)
+                val keySize = sizeFor(visual)
+                drawRoundRect(
                     color = whiteKeyColor,
                     topLeft = topLeft,
-                    size = keySize
+                    size = keySize,
+                    cornerRadius = whiteCorner
                 )
-                drawKeyHighlight(visual)
-                drawRect(
+                drawRoundRect(
                     color = whiteKeyBorder,
                     topLeft = topLeft,
                     size = keySize,
+                    cornerRadius = whiteCorner,
                     style = Stroke(width = borderWidth)
                 )
+                drawKeyHighlight(visual)
             }
 
             keyVisuals.filter { it.isBlack }.forEach { visual ->
-                val topLeft = Offset(
-                    size.width * visual.leftFraction,
-                    0f
-                )
-                val keySize = Size(size.width * visual.widthFraction, blackHeight)
+                val topLeft = topLeftFor(visual)
+                val keySize = sizeFor(visual)
                 drawRoundRect(
                     color = blackKeyColor,
                     topLeft = topLeft,
                     size = keySize,
-                    cornerRadius = corner
+                    cornerRadius = blackCorner
                 )
                 drawKeyHighlight(visual)
-                drawRoundRect(
-                    color = blackKeyBorder,
-                    topLeft = topLeft,
-                    size = keySize,
-                    cornerRadius = corner,
-                    style = Stroke(width = borderWidth)
-                )
             }
-
-            drawLine(
-                color = colors.outlineVariant.copy(alpha = 0.85f),
-                start = Offset(0f, borderWidth),
-                end = Offset(size.width, borderWidth),
-                strokeWidth = borderWidth
-            )
         }
 
         keyVisuals
@@ -305,8 +306,25 @@ internal fun PianoKeyboard(
                         .testTag("practice_key_${visual.midi}")
                         .semantics {
                             contentDescription = description
-                        }
-                )
+                        },
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Text(
+                        text = midiToNoteName(visual.midi),
+                        color = when {
+                            visual.midi in expectedMidis || visual.midi == successMidi ->
+                                PracticeOnNote
+                            visual.isBlack -> Color.White.copy(alpha = 0.92f)
+                            else -> Color(0xFF3A2A75)
+                        },
+                        fontSize = if (visual.isBlack) 8.sp else 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(
+                            bottom = if (visual.isBlack) 7.dp else 9.dp
+                        )
+                    )
+                }
             }
     }
 }
