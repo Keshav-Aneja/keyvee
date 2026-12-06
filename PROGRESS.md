@@ -99,12 +99,14 @@ polish, M3 audio capture, M4 lab/export and M5 device validation.
 
 ### 2.2 Not present
 
-- No `AudioRecord` capture, microphone permission flow or audio-route handling.
+- No `AudioRecord` capture or audio-route handling. The mic permission gate
+  exists, but it does not start capture yet.
 - No detector-to-practice audio coordinator.
 - No real settings UI (placeholder only).
 - No practice-session persistence wiring.
 - No FileProvider, lab recorder, audio clips, ZIP export or calibration UI.
-- No instrumented/UI tests.
+- No on-device instrumented tests; Compose UI tests run through Robolectric on
+  the JVM.
 
 Gradle modules:
 
@@ -131,25 +133,25 @@ Status legend:
 
 | ID | Requirement | Status | Evidence / gap |
 |---|---|---|---|
-| FR-1 | Import MIDI through Android SAF | **NOT STARTED** | No Android app, no `OpenDocument` flow. |
-| FR-2 | Parse SMF format 0/1, PPQ; reject format 2/SMPTE | **NOT STARTED** | No Kotlin SMF parser. Python `mido` is used only for offline corpus generation. |
-| FR-3 | Track metadata and user track selection | **NOT STARTED** | No import UI or track metadata model. |
-| FR-4 | Extract monophonic melody chart | **NOT STARTED** | No `ChartGenerator`. Polyphonic expected sets exist, but no MIDI-to-chart pipeline. |
-| FR-5 | Preview chart before saving | **NOT STARTED** | No import flow. |
-| FR-6 | Persist/list/open/delete songs | **NOT STARTED** | No Room, repository or library screen. |
-| FR-7 | Falling-key practice screen | **NOT STARTED** | No Compose UI. |
-| FR-8 | Wait mode advances only on detected note | **PARTIAL** | `DetectorEngine` supports expected-note sets, arming, decisions and cooldowns, but there is no chart/practice state machine or UI. |
+| FR-1 | Import MIDI through Android SAF | **DONE** | `ActivityResultContracts.OpenDocument` + `ImportRepository`; tests. |
+| FR-2 | Parse SMF format 0/1, PPQ; reject format 2/SMPTE | **DONE** | `SmfMidiParser`; format 2/SMPTE/malformed tests. |
+| FR-3 | Track metadata and user track selection | **DONE** | `MidiTrackSelector`, track picker and default heuristic. |
+| FR-4 | Extract monophonic melody chart | **DONE** | `MonophonicMelodyExtractor` with highest-note-per-onset behavior. |
+| FR-5 | Preview chart before saving | **DONE** | Import preview with count/range/notes; tests. |
+| FR-6 | Persist/list/open/delete songs | **DONE** | Room `songs`/`sessions`, `SongRepository`, library UI. |
+| FR-7 | Falling-key practice screen | **DONE** | Compose keyboard, falling lane, hit line, progress and completion. |
+| FR-8 | Wait mode advances only on detected note | **PARTIAL** | `WaitModePracticeEngine` + UI exist; real detection wiring is M3. |
 | FR-9 | Capture mic and run guided detection | **PARTIAL** | Guided detection is implemented; capture is WAV replay only, not `AudioRecord`. |
-| FR-10 | Correct detection → success feedback + advance | **PARTIAL** | `Decision.CORRECT` events exist; no UI feedback or chart advance. |
-| FR-11 | Wrong/absent → no advance + hint | **PARTIAL** | `WRONG`/`NONE` policy exists; no UI hint or chart. |
-| FR-12 | Track first-try accuracy and show summary | **PARTIAL** | CLI evaluation computes accuracy/tone recall; no in-app session tracking or summary screen. |
-| FR-13 | Pause/resume/restart/skip | **PARTIAL** | Engine `setArmed`, `reset`, `setExpected`; no pause menu or practice engine. |
-| FR-14 | Settings for speed/labels/gain/lab | **PARTIAL** | `DetectorConfig` and `sweep` expose thresholds; no DataStore or settings UI. |
+| FR-10 | Correct detection → success feedback + advance | **PARTIAL** | UI feedback/advance works with simulated input; M3 supplies real events. |
+| FR-11 | Wrong/absent → no advance + hint | **PARTIAL** | Wrong/none UI and wait mode work with simulated input; M3 supplies real events. |
+| FR-12 | Track first-try accuracy and show summary | **PARTIAL** | In-app accuracy/completion UI exists; session persistence/History remains. |
+| FR-13 | Pause/resume/restart/skip | **DONE** | Wait-mode engine and pause overlay actions. |
+| FR-14 | Settings for speed/labels/gain/lab | **PARTIAL** | DataStore repository exists; settings UI is still a placeholder. |
 | FR-15 | Hidden lab/test mode with live monitor, tests, labels, audio, export | **PARTIAL** | CLI workbench covers analysis/evaluation/sweeps; no Android lab, mic clips, manual labels or ZIP. |
-| FR-16 | Tablet/phone responsive landscape layout | **NOT STARTED** | No UI. |
-| FR-17 | Fully offline, no `INTERNET` permission | **PARTIAL** | Detector/CLI are offline at runtime; no Android manifest exists. Offline corpus tools use network only at build time. |
-| FR-18 | Handle permission/audio/MIDI/background failures | **PARTIAL** | CLI validates inputs; no Android permission, audio-route or lifecycle handling. |
-| FR-19 | Accessibility: descriptions, color+icon, haptics | **NOT STARTED** | No UI. |
+| FR-16 | Tablet/phone responsive landscape layout | **PARTIAL** | Compose responsive layout exists; manual tablet/phone verification pending. |
+| FR-17 | Fully offline, no `INTERNET` permission | **DONE** | Manifest has no `INTERNET`; all processing is local. |
+| FR-18 | Handle permission/audio/MIDI/background failures | **PARTIAL** | Permission gate and MIDI errors exist; audio-route/background capture is M3. |
+| FR-19 | Accessibility: descriptions, color+icon, haptics | **PARTIAL** | Practice UI has content descriptions/haptics; full accessibility pass is M5. |
 
 ### 3.2 Non-functional requirements
 
@@ -158,29 +160,29 @@ Status legend:
 | NFR-1 | p95 feedback ≤150 ms after attack | **PARTIAL** | Detector core p95 is 149.3 ms on the 15 s opening charts and 84 ms on synthetic monophonic; this excludes `AudioRecord`, scheduling and UI. |
 | NFR-2 | ≥95% first-try quiet room, ≥90% typical, C3–C6 | **PARTIAL** | ≥95% on every in-scope sample-rendered corpus: Für Elise 98.6%, Moonlight 100%, Chopin 100%, Ode 100%, Pathétique 97.3%; no real quiet-room/mic validation. |
 | NFR-3 | False-positive rate ≤2% | **PARTIAL** | 0 false advances on every current positive/negative corpus; not validated on a real room/mic. |
-| NFR-4 | 60 fps practice UI | **N/A** | No UI. |
-| NFR-5 | Cold start <2 s; MIDI import <2 s | **N/A** | No Android app or MIDI importer. |
-| NFR-6 | <150 MB during practice | **N/A** | No Android process measurement. |
-| NFR-7 | APK <20 MB, no ML model | **N/A** | No APK; the detector is deterministic with no model asset, consistent with the design intent. |
+| NFR-4 | 60 fps practice UI | **PARTIAL** | Compose UI exists; frame rate not measured on device. |
+| NFR-5 | Cold start <2 s; MIDI import <2 s | **PARTIAL** | App builds; timings not measured. |
+| NFR-6 | <150 MB during practice | **N/A** | Not measured on device. |
+| NFR-7 | APK <20 MB, no ML model | **DONE** | Debug APK is 12.2 MB (12,177,225 bytes); no model asset. |
 | NFR-8 | Stop capture on pause/background | **NOT STARTED** | No capture lifecycle. |
-| NFR-9 | minSdk 26, target/compile 36 | **NOT STARTED** | No Android module. |
+| NFR-9 | minSdk 26, target/compile 36 | **DONE** | `app/build.gradle.kts`: minSdk 26, target/compile 36. |
 | NFR-10 | No audio leaves device unless exported | **PARTIAL** | Core/CLI process local files only; no Android lab/export path to verify. |
-| NFR-11 | No crashes on denial/route change/malformed input | **PARTIAL** | CLI tests cover malformed inputs/WAV; Android cases not implemented. |
+| NFR-11 | No crashes on denial/route change/malformed input | **PARTIAL** | Permission denial and malformed MIDI handled; route/audio capture is M3. |
 
 ### 3.3 Acceptance criteria
 
 | ID | Criterion | Status | Evidence / gap |
 |---|---|---|---|
-| AC-1 | Valid MIDI imports, chart first/last notes match | **NOT STARTED** | No MIDI import/chart generator. |
+| AC-1 | Valid MIDI imports, chart first/last notes match | **PARTIAL** | Import test passes; manual real-device check pending. |
 | AC-2 | 15-note C-major scale ≥95%, no false advances | **PARTIAL** | Real scale recordings: 15/15, 0 false advances in both recordings. Not through the Android UI/mic. |
-| AC-3 | Wrong key within ±12 does not advance | **PARTIAL** | Engine tests: wrong semitone never CORRECT; synthetic corpus 0 false advances. No UI. |
+| AC-3 | Wrong key within ±12 does not advance | **PARTIAL** | Engine tests: wrong semitone never CORRECT; synthetic corpus 0 false advances. Real-audio UI wiring is M3. |
 | AC-4 | Repeated note requires a new attack | **PARTIAL** | `DetectorEngineTest` repeated-note test passes; no UI. |
 | AC-5 | Feedback ≤150 ms p95 | **PARTIAL** | Core p95 149.3 ms; UI/audio path absent. |
-| AC-6 | Usable on 10-inch tablet and 6-inch phone | **NOT STARTED** | No UI. |
+| AC-6 | Usable on 10-inch tablet and 6-inch phone | **PARTIAL** | Responsive Compose layout exists; device manual check pending. |
 | AC-7 | Lab ZIP with labeled JSON + audio, shareable | **NOT STARTED** | CLI has JSON/CSV/Markdown, but no ZIP, audio clips or Android share sheet. |
-| AC-8 | No `INTERNET` permission; works in airplane mode | **PARTIAL** | No Android app; core/CLI are local. |
+| AC-8 | No `INTERNET` permission; works in airplane mode | **DONE** | Manifest has no `INTERNET`; app is local-only. |
 | AC-9 | Pause/background stops microphone; resume re-arms | **NOT STARTED** | No microphone capture. |
-| AC-10 | Malformed/unsupported MIDI gives friendly error | **NOT STARTED** | No SMF parser/import UI. |
+| AC-10 | Malformed/unsupported MIDI gives friendly error | **DONE** | Parser/import error mapping and tests. |
 
 ---
 
@@ -190,17 +192,17 @@ Status legend:
 
 | DESIGN component | Current state |
 |---|---|
-| Jetpack Compose UI | **Not started** |
-| ViewModels / StateFlow | **Not started** |
-| `PracticeEngine` (wait mode, scoring) | **Not started** as a product component. `DetectorEngine` is the audio decision core beneath it. |
-| `ChartGenerator` (MIDI → chart) | **Not started** in Kotlin. Offline Python corpus tools are not a product chart generator. |
+| Jetpack Compose UI | **Implemented** for library/import/practice/settings/lab placeholder |
+| ViewModels / StateFlow | **Implemented** in practice/import/library |
+| `PracticeEngine` (wait mode, scoring) | **Implemented** in `:practice-core`; real audio input is M3 |
+| `ChartGenerator` (MIDI → chart) | **Implemented** in `:chart-core` |
 | `AudioCapture` (`AudioRecord`) | **Not started** |
 | `PitchDetector` / DSP | **Implemented** in `detector-core` |
-| `SongRepository` / `SessionRepository` | **Not started** |
-| `SettingsRepository` | **Not started**; `DetectorConfig` is the only settings-like object |
+| `SongRepository` / `SessionRepository` | **Implemented** in Room-backed `:app` data layer |
+| `SettingsRepository` | **Implemented** with DataStore; settings UI is a placeholder |
 | `LabRecorder` / export | **Partial CLI**: analyze/eval/sweep/bench; no recorder/ZIP |
-| Room / DataStore / JSON files | **Not started** |
-| Compose keyboard/falling lane | **Not started** |
+| Room / DataStore / JSON files | **Implemented** for songs/sessions/settings |
+| Compose keyboard/falling lane | **Implemented** |
 
 ### 4.2 Data flow actually implemented
 
@@ -218,21 +220,23 @@ WAV file
   -> CLI JSON / evaluation report / CSV
 ```
 
-The DESIGN flow (SAF import → chart → Room → practice UI → `AudioRecord` →
-detector → UI feedback → session summary) is **not** implemented.
+The app-side flow (SAF import → `chart-core` → Room → practice UI → simulated
+correct/wrong input → UI feedback) is implemented. The remaining path is
+`AudioRecord` → `DetectorEngine` → practice UI → session summary; that is M3.
 
 ### 4.3 Threading and lifecycle
 
 - The detector engine is synchronous and caller-driven. `Replay` feeds blocks on
   one thread.
-- There is no `AudioRecord` thread, coroutine dispatcher, `StateFlow`, Compose
-  lifecycle, foreground-state handling or audio-route callback yet.
+- The app uses coroutines/`StateFlow`, Compose lifecycle collection and ViewModels.
+- There is no `AudioRecord` thread, real-time capture lifecycle, foreground-state
+  handling or audio-route callback yet; that is M3.
 - `setArmed`, `reset`, `setExpected` and cooldown state provide some of the
   primitives that a future practice lifecycle will use.
 
 ### 4.4 Project structure
 
-The DESIGN's single `app/` module does not exist. The actual structure is:
+The DESIGN's single-module structure became a multi-module workbench structure:
 
 ```text
 detector-core/
@@ -245,12 +249,21 @@ detector-cli/
   AnalyzeCommand, BenchCommand, ConfigSweep, Evaluation,
   Main, Manifest, Replay, SummaryCommand, SweepCommand,
   SyntheticCorpus, WavIo
+chart-core/
+  Chart, ChartNote, MidiModels, SmfMidiParser,
+  MidiTrackSelector, MonophonicMelodyExtractor
+practice-core/
+  PracticeContracts, WaitModePracticeEngine
+app/
+  data/ (Room, DataStore, import, library)
+  ui/ (library, importflow, practice, settings, lab, navigation)
+  di/ (manual AppContainer)
 tools/
   corpus/render/inspection scripts
 ```
 
-This is a deliberate workbench-first split: it keeps the detector testable on the
-JVM and avoids Android build complexity until the algorithm is stable.
+This keeps the detector/chart/practice domain testable on the JVM while the
+Android app remains a thin capture/UI layer.
 
 ---
 
@@ -489,18 +502,18 @@ Interpretation:
 
 | Milestone | Status | Notes |
 |---|---|---|
-| **M0 — Skeleton** | **NOT STARTED** | No Android project, Compose theme, navigation, settings DataStore or permission flow. |
-| **M1 — MIDI import and library** | **NOT STARTED** | No SMF parser, track selection, melody extraction, chart schema, import UI or library. Offline Python corpus tools are not the app feature. |
-| **M2 — Practice UI with simulated input** | **NOT STARTED** | No keyboard Canvas, falling lane, wait-mode practice state machine, progress, pause or completion. |
+| **M0 — Skeleton** | **DONE** | Android app module, Compose theme/navigation, permission scaffold and shared contracts build successfully. |
+| **M1 — MIDI import and library** | **PARTIAL** | SMF parser, track selection, melody extraction, import UI, library and Room/DataStore are implemented. Settings UI and practice-session persistence wiring remain. |
+| **M2 — Practice UI with simulated input** | **DONE with simulated input** | Keyboard Canvas, falling lane, wait-mode engine, progress, pause/completion and debug correct/wrong controls exist. Real audio is M3. |
 | **M3 — Audio capture and detection** | **PARTIAL — core complete** | Detector core, W1/W2, soft fallback, tracker priming, config and CLI replay are done. `AudioRecord`, permission flow, Android integration and practice-engine wiring are not. |
 | **M4 — Lab mode and calibration** | **PARTIAL — CLI only** | `analyze`/`eval`/`sweep`/`bench`/`synth`/`summary` exist. No Android live monitor, guided test UI, manual labels, audio clips, ZIP export or device calibration. |
 | **M5 — Polish and validation** | **NOT STARTED** | No phone layout, error handling, accessibility, performance validation, release build or acceptance run. |
 
 The project is therefore best described as:
 
-> **M3 detection core: substantially complete. M0–M2, M4 Android, and M5: not
-> started. A JVM workbench and an additional polyphonic extension exist ahead of
-> the app shell.**
+> **M0/M1a/M2 are implemented; M1 remainder is settings/session polish; M3's
+> detector core exists but the Android `AudioRecord` integration is next; M4
+> and M5 remain.**
 
 ---
 
@@ -509,20 +522,20 @@ The project is therefore best described as:
 | DESIGN choice | Current state |
 |---|---|
 | Kotlin 2.x | **Used**; JVM toolchain 21 |
-| Jetpack Compose + Material 3 | **Not started** |
-| Navigation Compose | **Not started** |
-| ViewModel + StateFlow | **Not started** |
-| Kotlin Coroutines + Flow | **Not used** in the detector/workbench |
-| Android `AudioRecord` | **Not started** |
+| Jetpack Compose + Material 3 | **Used** for library/import/practice/settings/lab screens |
+| Navigation Compose | **Used**; single-activity `AppNavHost` |
+| ViewModel + StateFlow | **Used** in practice/import/library ViewModels |
+| Kotlin Coroutines + Flow | **Used** in app/data/practice; detector core remains synchronous |
+| Android `AudioRecord` | **Not started**; M3 |
 | Custom Kotlin DSP | **Implemented** |
-| Custom SMF parser | **Not started** |
-| Room + DataStore | **Not started** |
+| Custom SMF parser | **Implemented** in `:chart-core` |
+| Room + DataStore | **Implemented** for songs/sessions/settings |
 | `kotlinx.serialization` JSON | **Used** by CLI manifests/analysis logs |
-| SAF + `FileProvider` | **Not started** |
-| Manual `AppContainer` | **Not started** |
-| JUnit4/Truth/MockK/Turbine/Compose UI Test | **JUnit 5 / kotlin.test used instead**; no MockK/Turbine/Compose tests |
+| SAF + `FileProvider` | **SAF import implemented**; FileProvider/ZIP export is M4 |
+| Manual `AppContainer` | **Implemented** |
+| JUnit4/Truth/MockK/Turbine/Compose UI Test | JUnit 5 + kotlin.test for JVM modules; JUnit4/Robolectric/Compose UI tests for app |
 | Gradle Kotlin DSL + version catalog | **Used** (`libs.versions.toml` via root convention) |
-| minSdk 26 / target 36 | **Not applicable yet**; no Android module |
+| minSdk 26 / target 36 | **Configured** in `:app` |
 
 The detector core has no Android dependencies, which keeps it portable and
 testable. The CLI uses `kotlinx.serialization` and JUnit 5.
@@ -564,35 +577,30 @@ testable. The CLI uses `kotlinx.serialization` and JUnit 5.
 
 ### 10.3 Engineering gaps
 
-1. No Android build, APK size, memory, cold-start or CPU measurements.
-2. No instrumented/UI tests.
+1. Debug APK builds; no release build, APK size, memory, cold-start or CPU measurements.
+2. No on-device instrumented tests; app unit/Compose tests run on the JVM.
 3. No CI configuration for Android/device tests (the JVM suite runs locally).
-4. Current work is uncommitted on top of `a9642bd`; the monophonic checkpoint is
-   the last commit.
+4. M0/M1/M2 is committed (`1f0ed8e`); M1 remainder/M3/M4 work is uncommitted
+   on top of it.
 
 ---
 
 ## 11. Recommended next steps
 
-1. **Commit the current detector/polyphonic work** so the validated core has a
-   stable checkpoint.
-2. **Start M0**: create the Android app module, Compose theme/navigation,
-   permission flow and empty screens; set minSdk 26 / target 36.
-3. **Implement M1**: Kotlin SMF parser (format 0/1, PPQ), track metadata,
-   melody extraction, chart schema, import UI and persistence.
-4. **Implement M2**: Canvas keyboard, falling lane, wait-mode practice state
-   machine, tap simulation, progress/accuracy/pause/completion.
-5. **Implement M3 capture integration**: `AudioRecord`, `UNPROCESSED`/`MIC`,
-   lifecycle/route handling, exact block/timestamp contract, mic permission.
-6. **Implement M4 Android lab**: live monitor, guided tests, manual labels,
-   audio clips, ZIP export, calibration.
-7. **Run D6 real-room validation** on the target tablet, including the C-major
-   scale, wrong keys, repeated notes, octaves, and real song excerpts.
-8. **Extend the soft fallback to polyphonic expected sets** if chord-level
-   accuracy needs it. That requires an absolute-spectrum presence check for
-   sustained tones in addition to the difference-window new-energy check.
-9. **M5 polish**: phone layout, error handling, accessibility, performance,
-   release build, acceptance criteria.
+1. **Keep the M0/M1/M2 checkpoint green** (`1f0ed8e`) while finishing the next
+   phase.
+2. **Finish M1 remainder**: real settings UI, apply fall speed/note labels, and
+   persist one practice-session row per completed run.
+3. **Implement M3**: `AudioRecord`, input gain/T_NOTE from settings, detector
+   session, practice coordinator, lifecycle/route handling and permission-denial
+   behavior.
+4. **Implement M4**: lab live monitor, guided tests, labels, audio clips,
+   calibration and ZIP export/share.
+5. **Run real-device validation** for correct/wrong/silent/repeated notes,
+   pause/background, route changes and p95 latency.
+6. **Run D6 real-room corpus validation** on the target tablet.
+7. **M5 polish**: phone layout, accessibility, performance, release build,
+   acceptance criteria.
 
 ---
 
@@ -660,12 +668,10 @@ python tools/render_liszt_consolation.py
 
 ## 13. Bottom line
 
-The project has completed the hardest algorithmic slice of `DESIGN.md` ahead of
-the app shell: a deterministic, offline, guided detector that meets the 95%
-target on every in-scope sample-rendered piano excerpt, produces zero false
-advances on the current corpora, and has a broad JVM evaluation harness.
+The project has a deterministic, offline guided detector that meets the 95%
+target on every in-scope sample-rendered piano excerpt, plus an Android app with
+MIDI import, chart generation, Room/DataStore persistence, library, and a
+practice UI running on simulated input.
 
-It has **not** yet built Piano Coach as an Android product. The next real
-deliverable is the app path: MIDI → chart → practice UI → `AudioRecord` →
-wait-mode feedback → lab export, followed by real-room validation on the target
-tablet.
+The remaining product path is M1 settings/session polish, M3 `AudioRecord` and
+detector integration, M4 lab/calibration/export, and M5 real-device validation.

@@ -21,6 +21,12 @@ The M1-remainder/M3/M4 implementation prompt is in
   verification, streaming state machine, lab-log event types.
 - `detector-cli` — WAV replay, synthetic corpus generation, evaluation reports,
   parameter sweeps and benchmarks.
+- `chart-core` — SMF format 0/1 parser, tempo map, track metadata/selection and
+  monophonic melody-to-chart extraction.
+- `practice-core` — wait-mode practice state machine, accuracy counters and
+  pause/restart/skip/completion transitions.
+- `app` — Compose Android app: SAF import, track picker/preview, Room library,
+  DataStore settings storage, mic-permission scaffold and fake-input practice UI.
 
 ## Build and test
 
