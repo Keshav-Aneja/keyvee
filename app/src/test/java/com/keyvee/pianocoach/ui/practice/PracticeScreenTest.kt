@@ -1,14 +1,27 @@
 package com.keyvee.pianocoach.ui.practice
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import com.keyvee.chart.Chart
+import com.keyvee.chart.ChartMode
 import com.keyvee.chart.ChartNote
+import com.keyvee.pianocoach.audio.AudioCaptureError
+import com.keyvee.pianocoach.ui.components.PianoKeyboard
+import com.keyvee.pianocoach.ui.components.PianoLayout
 import com.keyvee.practice.DetectionInput
 import com.keyvee.practice.NoteDecision
 import com.keyvee.practice.PracticeEngine
@@ -56,6 +69,8 @@ class PracticeScreenTest {
             .assertContentDescriptionContains("Active note C4")
         composeRule.onNodeWithTag("practice_key_60")
             .assertContentDescriptionContains("C4 key, expected key")
+        composeRule.onNodeWithTag("practice_key_label_60").assertExists()
+        composeRule.onNodeWithTag("practice_lane_label_60").assertExists()
 
         composeRule.onNodeWithTag("practice_fake_correct").performClick()
         composeRule.waitForIdle()
@@ -85,6 +100,7 @@ class PracticeScreenTest {
         composeRule.onNodeWithTag("practice_completion_overlay").assertExists()
         composeRule.onNodeWithText("Song complete").assertExists()
         composeRule.onNodeWithText("67%").assertExists()
+        composeRule.onNodeWithText("Chord-tone recall").assertDoesNotExist()
         composeRule.onNodeWithTag("practice_replay").assertIsDisplayed()
         composeRule.onNodeWithTag("practice_exit").assertIsDisplayed()
 
@@ -120,6 +136,376 @@ class PracticeScreenTest {
         composeRule.onNodeWithTag("practice_upcoming_note_4").assertExists()
     }
 
+    @Test
+    fun `note name setting hides keyboard and lane labels`() {
+        val chart = testChart(60, 62)
+        val engine = UiTestEngine(chart)
+        val viewModel = PracticeViewModel(chart, engine)
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreen(
+                    viewModel = viewModel,
+                    onExit = {},
+                    showNoteNames = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("practice_key_label_60").assertDoesNotExist()
+        composeRule.onNodeWithTag("practice_lane_label_60").assertDoesNotExist()
+        composeRule.onNodeWithTag("practice_key_60")
+            .assertContentDescriptionContains("C4 key, expected key")
+    }
+
+    @Test
+    fun `poly triad renders a bar for every chord tone and highlights all keys`() {
+        val chart = testPolyChart(
+            listOf(60, 64, 67),
+            listOf(62, 65, 69)
+        )
+        val state = buildPracticeUiState(
+            chart = chart,
+            snapshot = PracticeSnapshot(
+                phase = PracticePhase.LISTENING,
+                stepIndex = 0,
+                totalSteps = chart.notes.size,
+                expectedMidis = chart.notes.first().expectedMidis
+            )
+        )
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreenContent(
+                    state = state,
+                    actions = PracticeActions()
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("practice_active_note")
+            .assertCountEquals(3)
+            .onFirst()
+            .assertContentDescriptionContains("Active chord C4 + E4 + G4")
+        composeRule.onNodeWithTag("practice_lane_label_60").assertExists()
+        composeRule.onNodeWithTag("practice_lane_label_64").assertExists()
+        composeRule.onNodeWithTag("practice_lane_label_67").assertExists()
+        composeRule.onAllNodesWithTag("practice_upcoming_note_1")
+            .assertCountEquals(3)
+            .onFirst()
+            .assertContentDescriptionContains("Upcoming chord D4 + F4 + A4, 1 note ahead")
+        composeRule.onNodeWithTag("practice_lane_label_62").assertExists()
+        composeRule.onNodeWithTag("practice_lane_label_65").assertExists()
+        composeRule.onNodeWithTag("practice_lane_label_69").assertExists()
+        composeRule.onNodeWithTag("practice_expected_status")
+            .assertTextContains("Expected C4 + E4 + G4")
+        composeRule.onNodeWithTag("practice_expected_note_count")
+            .assertTextContains("3 notes")
+
+        composeRule.onNodeWithTag("practice_key_60")
+            .assertContentDescriptionContains("expected key", substring = true)
+        composeRule.onNodeWithTag("practice_key_64")
+            .assertContentDescriptionContains("expected key", substring = true)
+        composeRule.onNodeWithTag("practice_key_67")
+            .assertContentDescriptionContains("expected key", substring = true)
+    }
+
+    @Test
+    fun `poly keyboard success highlight covers every chord tone`() {
+        val chord = setOf(60, 64, 67)
+        val window = PianoLayout.window(
+            activeMidi = 64,
+            chartMinMidi = 48,
+            chartMaxMidi = 84,
+            whiteKeyCount = 29,
+            autoScroll = false
+        )
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PianoKeyboard(
+                    window = window,
+                    expectedMidis = chord,
+                    successMidi = chord.max(),
+                    successAlpha = 1f,
+                    wrongFeedbackActive = false,
+                    successMidis = chord,
+                    modifier = Modifier.size(width = 640.dp, height = 120.dp)
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("practice_key_60")
+            .assertContentDescriptionContains("correct", substring = true)
+        composeRule.onNodeWithTag("practice_key_64")
+            .assertContentDescriptionContains("correct", substring = true)
+        composeRule.onNodeWithTag("practice_key_67")
+            .assertContentDescriptionContains("correct", substring = true)
+    }
+
+    @Test
+    fun `wide poly chord keeps every expected key in the phone window`() {
+        val wideChord = listOf(36, 48, 60, 72, 84)
+        val chart = testPolyChart(wideChord)
+        val state = buildPracticeUiState(
+            chart = chart,
+            snapshot = PracticeSnapshot(
+                phase = PracticePhase.LISTENING,
+                stepIndex = 0,
+                totalSteps = chart.notes.size,
+                expectedMidis = chart.notes.first().expectedMidis
+            )
+        )
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreenContent(
+                    state = state,
+                    actions = PracticeActions()
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("practice_active_note")
+            .assertCountEquals(wideChord.size)
+        wideChord.forEach { midi ->
+            composeRule.onNodeWithTag("practice_key_$midi")
+                .assertContentDescriptionContains("expected key", substring = true)
+        }
+    }
+
+    @Test
+    fun `poly wrong partial chord reports heard missing and extra notes`() {
+        val chart = testPolyChart(
+            listOf(60, 64, 67),
+            listOf(62, 65, 69)
+        )
+        val initialSnapshot = PracticeSnapshot(
+            phase = PracticePhase.LISTENING,
+            stepIndex = 0,
+            totalSteps = chart.notes.size,
+            expectedMidis = chart.notes.first().expectedMidis
+        )
+        val state = mutableStateOf(buildPracticeUiState(chart, initialSnapshot))
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                val uiState = remember { state }
+                PracticeScreenContent(
+                    state = uiState.value,
+                    actions = PracticeActions(
+                        onWrong = {
+                            uiState.value = buildPracticeUiState(
+                                chart = chart,
+                                snapshot = initialSnapshot.copy(
+                                    phase = PracticePhase.WRONG,
+                                    heardMidis = listOf(64, 71),
+                                    missingMidis = listOf(60, 67),
+                                    extraMidis = listOf(71),
+                                    wrongAttempts = 1
+                                )
+                            )
+                        }
+                    ),
+                    showDebugControls = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("practice_fake_wrong").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("practice_feedback_wrong").assertExists()
+        composeRule.onNodeWithText(
+            "Heard E4, B4 \u2014 expected C4, E4, G4; " +
+                "Missing C4, G4; Extra B4"
+        ).assertExists()
+    }
+
+    @Test
+    fun `poly completion shows chord tone recall alongside step metrics`() {
+        val chart = testPolyChart(
+            listOf(60, 64, 67),
+            listOf(62, 65, 69)
+        )
+        val state = buildPracticeUiState(
+            chart = chart,
+            snapshot = PracticeSnapshot(
+                phase = PracticePhase.COMPLETE,
+                stepIndex = chart.notes.size,
+                totalSteps = chart.notes.size,
+                expectedMidis = emptyList(),
+                firstTryCorrect = 1,
+                wrongAttempts = 2,
+                completed = true,
+                toneCorrect = 7,
+                toneTotal = 9
+            )
+        )
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreenContent(
+                    state = state,
+                    actions = PracticeActions()
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("practice_completion_overlay").assertExists()
+        composeRule.onNodeWithText("First-try accuracy").assertExists()
+        composeRule.onNodeWithText("50%").assertExists()
+        composeRule.onNodeWithText("Wrong attempts").assertExists()
+        composeRule.onNodeWithText("2").assertExists()
+        composeRule.onNodeWithTag("practice_completion_chord_recall")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Chord-tone recall").assertExists()
+        composeRule.onNodeWithText("78%").assertExists()
+    }
+
+    @Test
+    fun `mono status and completion keep the non-chord presentation`() {
+        val chart = testChart(60, 62)
+        val listeningState = buildPracticeUiState(
+            chart = chart,
+            snapshot = PracticeSnapshot(
+                phase = PracticePhase.LISTENING,
+                stepIndex = 0,
+                totalSteps = chart.notes.size,
+                expectedMidis = chart.notes.first().expectedMidis
+            )
+        )
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreenContent(
+                    state = listeningState,
+                    actions = PracticeActions()
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("practice_active_note")
+            .assertCountEquals(1)
+        composeRule.onNodeWithTag("practice_active_note")
+            .assertContentDescriptionContains("Active note C4")
+        composeRule.onNodeWithTag("practice_expected_status")
+            .assertTextContains("Expected C4")
+        composeRule.onNodeWithTag("practice_expected_note_count").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w800dp-h400dp-land", fontScale = 2.0f)
+    fun `poly phone landscape keeps practice controls visible at large font scale`() {
+        val chart = testPolyChart(
+            listOf(60, 64, 67),
+            listOf(62, 65, 69)
+        )
+        val state = buildPracticeUiState(
+            chart = chart,
+            snapshot = PracticeSnapshot(
+                phase = PracticePhase.LISTENING,
+                stepIndex = 0,
+                totalSteps = chart.notes.size,
+                expectedMidis = chart.notes.first().expectedMidis
+            )
+        )
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreenContent(
+                    state = state,
+                    actions = PracticeActions(),
+                    showDebugControls = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("practice_pause").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_fake_correct").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_keyboard").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("practice_active_note")
+            .assertCountEquals(3)
+        composeRule.onNodeWithTag("practice_expected_status").assertExists()
+        composeRule.onNodeWithTag("practice_expected_note_count")
+            .assertTextContains("3 notes")
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w800dp-h400dp-land", fontScale = 2.0f)
+    fun `poly completion controls stay reachable at large font scale`() {
+        val chart = testPolyChart(
+            listOf(60, 64, 67),
+            listOf(62, 65, 69)
+        )
+        val state = buildPracticeUiState(
+            chart = chart,
+            snapshot = PracticeSnapshot(
+                phase = PracticePhase.COMPLETE,
+                stepIndex = chart.notes.size,
+                totalSteps = chart.notes.size,
+                expectedMidis = emptyList(),
+                firstTryCorrect = 1,
+                wrongAttempts = 2,
+                completed = true,
+                toneCorrect = 7,
+                toneTotal = 9
+            )
+        )
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreenContent(
+                    state = state,
+                    actions = PracticeActions()
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("practice_completion_chord_recall")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_replay")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_exit")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `audio route error banner shows a retry action`() {
+        val chart = testChart(60, 62)
+        val state = buildPracticeUiState(
+            chart = chart,
+            snapshot = PracticeSnapshot(
+                phase = PracticePhase.LISTENING,
+                stepIndex = 0,
+                totalSteps = chart.notes.size,
+                expectedMidis = chart.notes.first().expectedMidis
+            )
+        )
+        var retried = false
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreenContent(
+                    state = state,
+                    actions = PracticeActions(),
+                    audioError = AudioCaptureError.RouteChanged(
+                        "Audio input route changed; microphone capture stopped"
+                    ),
+                    onRetryAudio = { retried = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("practice_audio_error").assertIsDisplayed()
+        composeRule.onNodeWithText("Audio input changed").assertExists()
+        composeRule.onNodeWithTag("practice_audio_retry").performClick()
+        composeRule.waitForIdle()
+        assertTrue(retried)
+    }
+
     private fun testChart(vararg midis: Int): Chart = Chart(
         songId = "ui-test",
         title = "UI test chart",
@@ -133,6 +519,26 @@ class PracticeScreenTest {
                 expectedMidis = listOf(midi),
                 startMs = index * 500L,
                 durationMs = 350,
+                velocity = 90
+            )
+        }
+    )
+
+    private fun testPolyChart(vararg steps: List<Int>): Chart = Chart(
+        songId = "ui-test-poly",
+        title = "UI test poly chart",
+        sourceFile = "ui-test-poly.mid",
+        trackIndex = 0,
+        trackName = null,
+        mode = ChartMode.POLYPHONIC,
+        notes = steps.mapIndexed { index, midis ->
+            val expected = midis.distinct().sorted()
+            ChartNote(
+                index = index,
+                midi = expected.max(),
+                expectedMidis = expected,
+                startMs = index * 500L,
+                durationMs = 450,
                 velocity = 90
             )
         }

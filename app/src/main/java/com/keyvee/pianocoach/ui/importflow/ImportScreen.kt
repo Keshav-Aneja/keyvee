@@ -19,8 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.keyvee.chart.ChartMode
 import com.keyvee.chart.MidiTrackInfo
 import com.keyvee.pianocoach.data.AppDataLayer
 import com.keyvee.pianocoach.data.MidiNoteNames
@@ -123,7 +126,9 @@ fun ImportScreen(
                 is ImportUiState.Loading -> LoadingImportContent(state.message)
                 is ImportUiState.TrackPicker -> TrackPickerContent(
                     state = state,
+                    onSelectMode = importViewModel::selectMode,
                     onSelectTrack = importViewModel::selectTrack,
+                    onToggleTrack = importViewModel::togglePolyphonicTrack,
                     onChooseAnotherFile = pickFile,
                     onPreview = importViewModel::buildPreview
                 )
@@ -196,13 +201,44 @@ private fun LoadingImportContent(message: String) {
 @Composable
 private fun TrackPickerContent(
     state: ImportUiState.TrackPicker,
+    onSelectMode: (ChartMode) -> Unit,
     onSelectTrack: (Int) -> Unit,
+    onToggleTrack: (Int) -> Unit,
     onChooseAnotherFile: () -> Unit,
     onPreview: () -> Unit
 ) {
+    val isPolyphonic = state.mode == ChartMode.POLYPHONIC
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            text = "Choose a melody track",
+            text = "Import mode",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !isPolyphonic,
+                onClick = { onSelectMode(ChartMode.MONOPHONIC) },
+                label = { Text("Melody") }
+            )
+            FilterChip(
+                selected = isPolyphonic,
+                onClick = { onSelectMode(ChartMode.POLYPHONIC) },
+                label = { Text("Full piano") }
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = if (isPolyphonic) {
+                "Play the selected tracks together as chord steps."
+            } else {
+                "Practice the highest note of one track, one note at a time."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = if (isPolyphonic) "Choose piano tracks" else "Choose a melody track",
             style = MaterialTheme.typography.headlineSmall
         )
         Spacer(Modifier.height(4.dp))
@@ -211,6 +247,15 @@ private fun TrackPickerContent(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (isPolyphonic && state.tracks.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "${state.selectedTrackIndices.size} of " +
+                    "${state.tracks.size} tracks selected",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
         Spacer(Modifier.height(12.dp))
 
         if (state.tracks.isEmpty()) {
@@ -228,8 +273,19 @@ private fun TrackPickerContent(
                 items(state.tracks, key = { it.index }) { track ->
                     TrackCard(
                         track = track,
-                        selected = state.selectedTrackIndex == track.index,
-                        onClick = { onSelectTrack(track.index) }
+                        selected = if (isPolyphonic) {
+                            track.index in state.selectedTrackIndices
+                        } else {
+                            state.selectedTrackIndex == track.index
+                        },
+                        multiSelect = isPolyphonic,
+                        onClick = {
+                            if (isPolyphonic) {
+                                onToggleTrack(track.index)
+                            } else {
+                                onSelectTrack(track.index)
+                            }
+                        }
                     )
                 }
             }
@@ -255,12 +311,17 @@ private fun TrackPickerContent(
             ) {
                 Text("Choose another")
             }
-            val selectedTrack = state.tracks.firstOrNull {
-                it.index == state.selectedTrackIndex
+            val canPreview = if (isPolyphonic) {
+                state.selectedTrackIndices.isNotEmpty()
+            } else {
+                val selectedTrack = state.tracks.firstOrNull {
+                    it.index == state.selectedTrackIndex
+                }
+                selectedTrack != null && selectedTrack.noteCount > 0
             }
             Button(
                 modifier = Modifier.weight(1f),
-                enabled = selectedTrack != null && selectedTrack.noteCount > 0,
+                enabled = canPreview,
                 onClick = onPreview
             ) {
                 Text("Preview")
@@ -273,6 +334,7 @@ private fun TrackPickerContent(
 private fun TrackCard(
     track: MidiTrackInfo,
     selected: Boolean,
+    multiSelect: Boolean,
     onClick: () -> Unit
 ) {
     Card(
@@ -292,10 +354,17 @@ private fun TrackCard(
                 .padding(14.dp),
             verticalAlignment = Alignment.Top
         ) {
-            RadioButton(
-                selected = selected,
-                onClick = onClick
-            )
+            if (multiSelect) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onClick() }
+                )
+            } else {
+                RadioButton(
+                    selected = selected,
+                    onClick = onClick
+                )
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -335,6 +404,7 @@ private fun PreviewContent(
     onBack: () -> Unit,
     onSave: () -> Unit
 ) {
+    val isPolyphonic = state.mode == ChartMode.POLYPHONIC
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -352,13 +422,26 @@ private fun PreviewContent(
         )
         Spacer(Modifier.height(16.dp))
 
-        PreviewRow("Track", trackDisplayName(state.track))
+        PreviewRow(
+            "Mode",
+            if (isPolyphonic) "Full piano (polyphonic)" else "Melody (monophonic)"
+        )
+        PreviewRow(
+            "Tracks",
+            if (state.tracks.size == 1) {
+                trackDisplayName(state.tracks.single())
+            } else {
+                "${state.tracks.size} tracks"
+            }
+        )
+        PreviewRow("Steps", state.preview.stepCount.toString())
         PreviewRow("Notes", state.preview.noteCount.toString())
+        PreviewRow("Largest chord", state.preview.maxChordSize.toString())
         PreviewRow("Pitch range", state.preview.pitchRange)
         PreviewRow("Est. practice length", state.preview.estimatedLength)
         PreviewRow(
-            "First ${state.preview.firstNoteNames.size} notes",
-            state.preview.firstNoteNames.joinToString(" · ")
+            "First ${state.preview.firstStepLabels.size} steps",
+            state.preview.firstStepLabels.joinToString(" · ")
         )
 
         if (state.warning != null) {

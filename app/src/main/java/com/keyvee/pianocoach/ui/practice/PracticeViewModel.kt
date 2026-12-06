@@ -5,17 +5,32 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.keyvee.chart.Chart
 import com.keyvee.chart.ChartNote
+import com.keyvee.pianocoach.audio.AudioCapture
+import com.keyvee.pianocoach.audio.AudioCaptureError
+import com.keyvee.pianocoach.audio.AudioCaptureFactory
+import com.keyvee.pianocoach.audio.DetectorSessionFactory
+import com.keyvee.pianocoach.audio.PracticeAudioCoordinator
+import com.keyvee.pianocoach.audio.practiceDetectorSessionFactory
+import com.keyvee.pianocoach.data.AppSettings
+import com.keyvee.pianocoach.data.PracticeSessionEntity
 import com.keyvee.practice.DetectionInput
 import com.keyvee.practice.NoteDecision
 import com.keyvee.practice.PracticeEngine
+import com.keyvee.practice.PracticeConfig
 import com.keyvee.practice.PracticePhase
 import com.keyvee.practice.PracticeSnapshot
 import com.keyvee.practice.WaitModePracticeEngine
+import java.util.UUID
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 internal data class PracticeUiState(
     val chartTitle: String,
@@ -28,6 +43,12 @@ internal data class PracticeUiState(
     val totalSteps: Int,
     val stepNumber: Int,
     val firstTryAccuracyPercent: Int?,
+    val expectedChordLabel: String,
+    val missingMidis: List<Int>,
+    val extraMidis: List<Int>,
+    val missingNoteLabel: String,
+    val extraNoteLabel: String,
+    val chordToneRecallPercent: Int?,
     val repeatedNote: Boolean
 ) {
     val phase: PracticePhase get() = snapshot.phase
@@ -37,6 +58,8 @@ internal data class PracticeUiState(
     val progressLabel: String get() = "Note $stepNumber / $totalSteps"
     val firstTryAccuracyLabel: String
         get() = firstTryAccuracyPercent?.let { "$it%" } ?: "—"
+    val chordToneRecallLabel: String
+        get() = chordToneRecallPercent?.let { "$it%" } ?: "—"
 
     val listeningLabel: String
         get() = when (phase) {
@@ -78,6 +101,15 @@ internal fun buildPracticeUiState(
             .roundToInt()
             .coerceIn(0, 100)
     }
+    val chordToneRecall = if (snapshot.toneTotal <= 0) {
+        null
+    } else {
+        ((snapshot.toneCorrect.toFloat() / snapshot.toneTotal.toFloat()) * 100f)
+            .roundToInt()
+            .coerceIn(0, 100)
+    }
+    val missingMidis = snapshot.missingMidis.distinct().sorted()
+    val extraMidis = snapshot.extraMidis.distinct().sorted()
     val repeatedNote = !completed &&
         chartIndex > 0 &&
         currentNote != null &&
@@ -99,20 +131,65 @@ internal fun buildPracticeUiState(
             else -> (snapshot.stepIndex + 1).coerceIn(1, totalSteps)
         },
         firstTryAccuracyPercent = accuracy,
+        expectedChordLabel = expectedMidis
+            .joinToString(" + ") { midiToNoteName(it) }
+            .ifBlank { "—" },
+        missingMidis = missingMidis,
+        extraMidis = extraMidis,
+        missingNoteLabel = midiListToNoteNames(missingMidis),
+        extraNoteLabel = midiListToNoteNames(extraMidis),
+        chordToneRecallPercent = chordToneRecall,
         repeatedNote = repeatedNote
     )
 }
 
 internal class PracticeViewModel(
     private val chart: Chart,
-    initialEngine: PracticeEngine? = null
+    initialEngine: PracticeEngine? = null,
+    fallDurationMs: Long = PracticeConfig().fallDurationMs,
+    private val sessionWriter: (suspend (PracticeSessionEntity) -> Unit)? = null,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val audioCaptureFactory: AudioCaptureFactory? = null,
+    detectorSessionFactory: DetectorSessionFactory? = null,
+    settingsProvider: () -> AppSettings = { AppSettings() }
 ) : ViewModel() {
     private val engine: PracticeEngine = initialEngine ?: WaitModePracticeEngine(
         chart = chart,
+        config = PracticeConfig(fallDurationMs = fallDurationMs),
         scope = viewModelScope
     )
 
+    internal var fallDurationMs: Long = fallDurationMs.coerceAtLeast(0L)
+        private set
+
+    @Volatile
+    private var currentSettings: AppSettings = settingsProvider()
+
+    private val activeDetectorSessionFactory: DetectorSessionFactory =
+        detectorSessionFactory ?: practiceDetectorSessionFactory { currentSettings }
+
     private val initialState = buildPracticeUiState(chart, engine.state.value)
+    private var activeSessionId = UUID.randomUUID().toString()
+    private var activeSessionStartedAt = nowMillis()
+    private var recordedSessionId: String? = null
+
+    private val mutableAudioError = MutableStateFlow<AudioCaptureError?>(null)
+    val audioError: StateFlow<AudioCaptureError?> = mutableAudioError.asStateFlow()
+
+    @Volatile
+    private var audioCapture: AudioCapture? = null
+
+    @Volatile
+    private var audioCoordinator: PracticeAudioCoordinator? = null
+
+    @Volatile
+    private var audioBlocked = false
+
+    @Volatile
+    private var audioNeedsRecreate = false
+
+    @Volatile
+    private var audioClosed = false
 
     val uiState: StateFlow<PracticeUiState> = engine.state
         .map { snapshot -> buildPracticeUiState(chart, snapshot) }
@@ -123,6 +200,11 @@ internal class PracticeViewModel(
         )
 
     init {
+        viewModelScope.launch {
+            engine.state.collect { snapshot ->
+                persistCompletedSession(snapshot)
+            }
+        }
         engine.start()
     }
 
@@ -155,17 +237,121 @@ internal class PracticeViewModel(
         )
     }
 
-    fun pause() = engine.pause()
+    fun pause() {
+        engine.pause()
+        stopAudio()
+    }
 
-    fun resume() = engine.resume()
+    fun resume() {
+        engine.resume()
+        startAudio()
+    }
 
-    fun restart() = engine.restart()
+    fun restart() {
+        engine.restart()
+        activeSessionId = UUID.randomUUID().toString()
+        activeSessionStartedAt = nowMillis()
+        recordedSessionId = null
+        startAudio()
+    }
 
     fun skip() = engine.skip()
 
     fun quit(onExit: () -> Unit) {
         engine.pause()
+        stopAudio()
         onExit()
+    }
+
+    /**
+     * Starts microphone capture if a capture factory was supplied. Reuses the
+     * existing capture object after a normal pause; after a capture error the
+     * old stream is closed before a new one is created.
+     */
+    fun startAudio() {
+        val factory = audioCaptureFactory ?: return
+        if (audioClosed) return
+        if (audioNeedsRecreate) {
+            recreateAudioSession()
+        }
+        if (audioBlocked) return
+        val phase = engine.state.value.phase
+        if (phase == PracticePhase.PAUSED || phase == PracticePhase.COMPLETE) return
+        if (audioCoordinator?.isRunning?.value == true) return
+
+        val capture = audioCapture ?: try {
+            factory.create()
+        } catch (failure: Throwable) {
+            reportAudioError(
+                AudioCaptureError.InitializationFailed(
+                    "Unable to open the microphone: " +
+                        (failure.message ?: failure.javaClass.simpleName)
+                )
+            )
+            return
+        }.also { audioCapture = it }
+
+        val coordinator = audioCoordinator ?: PracticeAudioCoordinator(
+            engine = engine,
+            capture = capture,
+            detectorSessionFactory = activeDetectorSessionFactory,
+            scope = viewModelScope,
+            onError = ::reportAudioError
+        ).also { audioCoordinator = it }
+
+        mutableAudioError.value = null
+        coordinator.start()
+    }
+
+    /** Stops the capture but keeps the object for a later resume. */
+    fun stopAudio() {
+        audioCoordinator?.stop()
+    }
+
+    /** Retries after an initialization, permission, read or route error. */
+    fun retryAudio() {
+        if (audioClosed || audioCaptureFactory == null) return
+        audioBlocked = false
+        audioNeedsRecreate = true
+        mutableAudioError.value = null
+        startAudio()
+    }
+
+    /**
+     * Updates the snapshot used for the next detector session. Capture is left
+     * running; the new gain/threshold pair applies on the next start so a
+     * resume after visiting Settings picks up the change.
+     */
+    fun updateSettings(settings: AppSettings) {
+        val updatedFallDuration = settings.fallSpeedMs.toLong().coerceAtLeast(0L)
+        if (updatedFallDuration != fallDurationMs) {
+            fallDurationMs = updatedFallDuration
+            engine.updateFallDuration(updatedFallDuration)
+        }
+        currentSettings = settings
+    }
+
+    private fun recreateAudioSession() {
+        val coordinator = audioCoordinator
+        audioCoordinator = null
+        audioCapture = null
+        audioNeedsRecreate = false
+        coordinator?.close()
+    }
+
+    private fun reportAudioError(error: AudioCaptureError) {
+        mutableAudioError.value = error
+        audioBlocked = true
+        audioNeedsRecreate = true
+    }
+
+    override fun onCleared() {
+        audioClosed = true
+        val coordinator = audioCoordinator
+        audioCoordinator = null
+        audioCapture = null
+        coordinator?.close()
+        super.onCleared()
     }
 
     private fun submitDetection(
@@ -195,10 +381,42 @@ internal class PracticeViewModel(
         return note?.expectedMidis.orEmpty()
     }
 
+    private suspend fun persistCompletedSession(snapshot: PracticeSnapshot) {
+        if (!snapshot.completed || recordedSessionId == activeSessionId) return
+        val writer = sessionWriter ?: return
+        val sessionId = activeSessionId
+        recordedSessionId = sessionId
+        try {
+            writer(
+                PracticeSessionEntity(
+                    id = sessionId,
+                    songId = chart.songId,
+                    startedAt = activeSessionStartedAt,
+                    completedAt = nowMillis(),
+                    totalNotes = snapshot.totalSteps,
+                    firstTryCorrect = snapshot.firstTryCorrect,
+                    wrongAttempts = snapshot.wrongAttempts,
+                    toneCorrect = snapshot.toneCorrect,
+                    toneTotal = snapshot.toneTotal
+                )
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // Practice completion must not fail because local history could not be written.
+        }
+    }
+
     companion object {
         fun factory(
             chart: Chart = DemoPracticeChart.create(),
-            initialEngine: PracticeEngine? = null
+            initialEngine: PracticeEngine? = null,
+            fallDurationMs: Long = PracticeConfig().fallDurationMs,
+            sessionWriter: (suspend (PracticeSessionEntity) -> Unit)? = null,
+            nowMillis: () -> Long = System::currentTimeMillis,
+            audioCaptureFactory: AudioCaptureFactory? = null,
+            detectorSessionFactory: DetectorSessionFactory? = null,
+            settingsProvider: () -> AppSettings = { AppSettings() }
         ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -206,7 +424,16 @@ internal class PracticeViewModel(
                     require(modelClass.isAssignableFrom(PracticeViewModel::class.java)) {
                         "Unsupported ViewModel class: ${modelClass.name}"
                     }
-                    return PracticeViewModel(chart, initialEngine) as T
+                    return PracticeViewModel(
+                        chart = chart,
+                        initialEngine = initialEngine,
+                        fallDurationMs = fallDurationMs,
+                        sessionWriter = sessionWriter,
+                        nowMillis = nowMillis,
+                        audioCaptureFactory = audioCaptureFactory,
+                        detectorSessionFactory = detectorSessionFactory,
+                        settingsProvider = settingsProvider
+                    ) as T
                 }
             }
     }

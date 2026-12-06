@@ -2,10 +2,12 @@ package com.keyvee.pianocoach.data
 
 import android.net.Uri
 import com.keyvee.chart.Chart
+import com.keyvee.chart.ChartMode
 import com.keyvee.chart.MelodyExtractor
 import com.keyvee.chart.MidiTrackInfo
 import com.keyvee.chart.MonophonicMelodyExtractor
 import com.keyvee.chart.ParsedMidi
+import com.keyvee.chart.PolyphonicMelodyExtractor
 import com.keyvee.chart.SmfMidiParser
 import com.keyvee.chart.SmfParser
 import java.io.File
@@ -26,6 +28,15 @@ data class PreparedImport(
 
     val defaultTrackIndex: Int?
         get() = ImportTrackSupport.defaultTrackIndex(parsed)
+
+    val defaultPolyphonicTrackIndices: List<Int>
+        get() = selectableTracks
+            .filter { track ->
+                parsed.notesByTrack[track.index].orEmpty()
+                    .any(PolyphonicMelodyExtractor::isPlayable)
+            }
+            .map { it.index }
+            .sorted()
 }
 
 data class SavedSong(
@@ -40,7 +51,8 @@ class ImportRepository(
     private val parser: SmfParser = SmfMidiParser(),
     private val extractor: MelodyExtractor = MonophonicMelodyExtractor(),
     private val newSongId: () -> String = { UUID.randomUUID().toString() },
-    private val currentTimeMs: () -> Long = System::currentTimeMillis
+    private val currentTimeMs: () -> Long = System::currentTimeMillis,
+    private val polyphonicExtractor: PolyphonicMelodyExtractor = PolyphonicMelodyExtractor()
 ) {
     suspend fun prepare(uri: Uri): PreparedImport = withContext(Dispatchers.IO) {
         val displayName = fileStore.displayName(uri)
@@ -100,6 +112,47 @@ class ImportRepository(
         }
     }
 
+    /**
+     * Builds a chart for the selected import mode. Monophonic requests preserve the
+     * existing single-track path exactly; polyphonic requests merge every selected
+     * track into guided chord steps.
+     */
+    suspend fun buildChart(
+        prepared: PreparedImport,
+        trackIndices: List<Int>,
+        mode: ChartMode
+    ): Chart = withContext(Dispatchers.IO) {
+        when (mode) {
+            ChartMode.MONOPHONIC -> {
+                val selected = trackIndices.distinct()
+                if (selected.size != 1) {
+                    throw MidiImportError.NoNotes()
+                }
+                buildChart(prepared, selected.single())
+            }
+
+            ChartMode.POLYPHONIC -> {
+                val selected = trackIndices.distinct().sorted()
+                if (selected.isEmpty()) throw MidiImportError.NoNotes()
+                selected.forEach { trackIndex -> validatePlayableTrack(prepared, trackIndex) }
+
+                try {
+                    polyphonicExtractor.extract(
+                        parsed = prepared.parsed,
+                        trackIndices = selected,
+                        songId = prepared.songId,
+                        title = prepared.title,
+                        sourceFile = prepared.displayName
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    throw MidiImportErrorMapper.from(error)
+                }
+            }
+        }
+    }
+
     suspend fun save(
         prepared: PreparedImport,
         chart: Chart,
@@ -110,11 +163,12 @@ class ImportRepository(
                 id = prepared.songId,
                 title = prepared.title,
                 fileName = prepared.displayName,
-                trackName = chart.trackName ?: track?.name,
+                trackName = chart.trackName
+                    ?: track?.name?.takeIf { chart.trackIndices.size == 1 },
                 importedAt = currentTimeMs(),
-                noteCount = chart.notes.size,
-                minMidi = chart.notes.minOf { it.midi },
-                maxMidi = chart.notes.maxOf { it.midi },
+                noteCount = chart.notes.sumOf { it.expectedMidis.size },
+                minMidi = chart.notes.minOf { it.expectedMidis.min() },
+                maxMidi = chart.notes.maxOf { it.expectedMidis.max() },
                 chartJson = ChartJsonCodec.encode(chart)
             )
         } catch (error: Throwable) {
@@ -154,6 +208,17 @@ class ImportRepository(
         }
 
         SavedSong(prepared.songId, midiFile)
+    }
+
+    private fun validatePlayableTrack(prepared: PreparedImport, trackIndex: Int) {
+        val track = prepared.parsed.tracks.firstOrNull { it.index == trackIndex }
+            ?: throw MidiImportError.NoNotes()
+        if (track.isPercussion || track.noteCount == 0) {
+            throw MidiImportError.NoNotes()
+        }
+        val hasPlayable = prepared.parsed.notesByTrack[trackIndex].orEmpty()
+            .any(PolyphonicMelodyExtractor::isPlayable)
+        if (!hasPlayable) throw MidiImportError.NoNotes()
     }
 
     suspend fun discard(prepared: PreparedImport) {

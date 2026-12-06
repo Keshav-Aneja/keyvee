@@ -1,10 +1,11 @@
-# Keyvee — Piano Coach detection core
+# Keyvee — Piano Coach v1
 
 Pure-Kotlin/JVM implementation of the guided note-detection pipeline described in
 [NOTE_DETECTION_PLAN.md](NOTE_DETECTION_PLAN.md), extended for monophonic and
 polyphonic expected note sets as described in
 [POLYPHONIC_PLAN.md](POLYPHONIC_PLAN.md). The core has no Android dependencies;
-Android capture will be a thin adapter around `DetectorEngine`.
+the Android app connects it through a thin `AudioRecord` capture adapter and
+practice/lab coordinators.
 
 The full engineering record of fixes, refinements and workarounds is in
 [IMPROVEMENTS.md](IMPROVEMENTS.md).
@@ -14,6 +15,8 @@ The M0/M1/M2 implementation prompt and subagent briefs are in
 [IMPLEMENTATION_PROMPT.md](IMPLEMENTATION_PROMPT.md).
 The M1-remainder/M3/M4 implementation prompt is in
 [IMPLEMENTATION_PROMPT_M1_M3_M4.md](IMPLEMENTATION_PROMPT_M1_M3_M4.md).
+The full monophonic + polyphonic v1 and release-packaging prompt is in
+[IMPLEMENTATION_PROMPT_V1_COMPLETE.md](IMPLEMENTATION_PROMPT_V1_COMPLETE.md).
 
 ## Modules
 
@@ -21,12 +24,16 @@ The M1-remainder/M3/M4 implementation prompt is in
   verification, streaming state machine, lab-log event types.
 - `detector-cli` — WAV replay, synthetic corpus generation, evaluation reports,
   parameter sweeps and benchmarks.
-- `chart-core` — SMF format 0/1 parser, tempo map, track metadata/selection and
-  monophonic melody-to-chart extraction.
-- `practice-core` — wait-mode practice state machine, accuracy counters and
-  pause/restart/skip/completion transitions.
+- `chart-core` — SMF format 0/1 parser, tempo map, track metadata/selection,
+  monophonic top-note extraction and multi-track polyphonic chord extraction.
+- `practice-core` — wait-mode practice state machine, mono/chord accuracy,
+  chord-tone recall, missing/extra note feedback and pause/restart/skip/completion
+  transitions.
 - `app` — Compose Android app: SAF import, track picker/preview, Room library,
-  DataStore settings storage, mic-permission scaffold and fake-input practice UI.
+  real settings, persisted practice sessions, `AudioRecord` capture, detector
+  integration, lifecycle/route error handling, and lab monitoring/calibration/
+  labels/WAV clips/ZIP export. Import supports Melody (monophonic) and Full piano
+  (polyphonic, one or more tracks). Debug builds retain fake-input controls.
 
 ## Build and test
 
@@ -35,10 +42,96 @@ The M1-remainder/M3/M4 implementation prompt is in
 ```
 
 The project requires JDK 21. `JAVA_HOME` must point at a JDK; Gradle can also find
-`java` on `PATH`. The detector/workbench suite is 84 tests (66 core, 18 CLI);
-the app/chart/practice modules add 84 more, for 168 total.
+`java` on `PATH`. The full suite is 304 tests (66 detector-core, 18 detector-cli,
+40 chart-core, 25 practice-core, 155 app), all passing on 2026-12-06.
 Android app builds require Android SDK Platform 36, Build-Tools 36.x and
 Platform-Tools; on this machine `local.properties` points at the installed SDK.
+
+The final non-incremental gate used:
+
+```powershell
+$env:JAVA_HOME='C:\Users\asus\AppData\Local\keyvee-tools\jdk-21.0.13.1+2'
+$env:Path="$env:JAVA_HOME\bin;$env:Path"
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest `
+  :chart-core:test :practice-core:test `
+  :detector-core:test :detector-cli:test --rerun-tasks --console=plain `
+  '-Pksp.incremental=false' '-Pkotlin.incremental=false'
+```
+
+`:app:lintDebug` also reports **No issues found**.
+
+## Android app status
+
+M1 remainder, M3, M4 and the full mono/poly v1 product path are implemented and
+pass the automated suite:
+
+- settings UI for input gain, fall speed, note labels, `T_NOTE` and lab access;
+- saved settings applied to current/future practice timing and labels, plus
+  detector gain/threshold;
+- monophonic import keeps the existing highest-note chart behavior; polyphonic
+  import defaults to all playable non-percussion tracks, groups onsets within
+  10 ms, favors lowest+highest+strongest tones when capping a chord, and previews
+  step/note/chord counts;
+- one bar per expected chord tone in the falling lane, full-set keyboard
+  highlighting, `C4 + E4 + G4` status, missing/extra wrong hints and completion
+  chord-tone recall;
+- one persisted practice-session row per completed run, including `toneCorrect`
+  and `toneTotal`; the Room v1→v2 migration is tested;
+- `AudioRecord` PCM16 capture with 48/44.1 kHz and UNPROCESSED/MIC fallback;
+- process-wide one-stream ownership shared by practice and lab;
+- lifecycle stop/resume, permission/read/route error UI and retry;
+- lab live monitor, guided sequences, labels, optional 1.5 s clips, calibration,
+  ZIP export/share and scoped clear-data; logs carry expected/detected/missing/
+  extra sets and chord size, with mono and chord guided tests;
+- tablet/phone landscape layouts and 2x-font-scale Compose tests;
+- release-only developer gate: Lab is hidden until seven taps (or long-press)
+  on Settings → About; debug fake-input controls are excluded from release.
+
+The APK has only `RECORD_AUDIO` plus the generated dynamic-receiver permission;
+it has no `INTERNET` permission. No device or emulator was attached in this
+environment, so real microphone accuracy, route changes, Android share-sheet
+behavior, end-to-end latency, frame rate, memory and battery have **not** been
+manually validated.
+
+## v1 release artifact
+
+| Item | Value |
+|---|---|
+| APK | `dist/Keyvee-1.0.0.apk` |
+| Size | 8,497,800 bytes (8.1 MiB) |
+| SHA-256 | `79C303A86CA57B5340BCD307FC8CE5C1AC7A7689E05EEA9CA85EA4BE98CAED93` |
+| Package / version | `com.keyvee.pianocoach` / 1.0.0 (code 1) |
+| SDK | min 26, target/compile 36 |
+| Release build | `debuggable: false` |
+| Signature | APK Signature Scheme v2 valid; RSA-2048, `CN=Keyvee, OU=Personal, O=Keyvee, C=IN` |
+| Permissions | `RECORD_AUDIO`; generated `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` |
+
+Verification commands:
+
+```powershell
+$sdk="$env:LOCALAPPDATA\Android\Sdk"
+& "$sdk\build-tools\36.0.0\apksigner.bat" verify --verbose --print-certs `
+  dist/Keyvee-1.0.0.apk
+& "$sdk\build-tools\36.0.0\zipalign.exe" -c -v 4 dist/Keyvee-1.0.0.apk
+& "$sdk\cmdline-tools\latest\bin\apkanalyzer.bat" manifest permissions `
+  dist/Keyvee-1.0.0.apk
+& "$sdk\cmdline-tools\latest\bin\apkanalyzer.bat" apk summary `
+  dist/Keyvee-1.0.0.apk
+Get-FileHash -Algorithm SHA256 dist/Keyvee-1.0.0.apk
+```
+
+`apksigner` reports the APK verifies with a v2 signature. The release keystore
+is outside the repository at `%USERPROFILE%\.keyvee\keyvee-release.jks`, and
+`keystore.properties` plus `dist/` are gitignored.
+
+Install was attempted with no ADB device attached:
+
+```text
+adb devices -> List of devices attached
+```
+
+The target tablet therefore still needs the manual acceptance checklist in
+`DESIGN.md` §15.3 and the checklist in `PROGRESS.md`.
 
 ## Quick start
 
@@ -304,9 +397,10 @@ harmonic model/assignment/verifier, D4 streaming engine and state machine, D5
 CLI/evaluation harness, and the guided polyphonic extension (expected sets,
 chord verifier, chord corpus, Für Elise stress corpus).
 
-Not yet implemented: the full real-piano corpus recording/tuning programme (D6),
-hardening items such as MPM cross-check and attack-weighted windows (D7),
-calibration profiles and the Android `AudioRecord` adapter (D8).
+Not yet implemented/validated: the full real-piano corpus recording/tuning
+programme (D6), hardening items such as MPM cross-check and attack-weighted
+windows (D7), and hardware validation of the already-implemented Android
+`AudioRecord` adapter and calibration workflow (D8).
 
 Known hard cases: dense/fast polyphonic passages beyond the 80/150 ms note-rate
 budget (the 55–70 s window is 51.2%, not 95%), one weak B4 over a previous

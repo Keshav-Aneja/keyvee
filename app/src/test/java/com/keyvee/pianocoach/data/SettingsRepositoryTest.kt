@@ -64,4 +64,17 @@ class SettingsRepositoryTest {
         repository.setLastSongId(null)
         assertNull(repository.settings.first().lastSongId)
     }
+
+    @Test
+    fun fallSpeedAndThresholdAreClampedToSettingsRanges() = runBlocking {
+        repository.setFallSpeedMs(100)
+        repository.setNoteThresholdDb(2f)
+        assertEquals(300, repository.settings.first().fallSpeedMs)
+        assertEquals(8f, repository.settings.first().noteThresholdDb)
+
+        repository.setFallSpeedMs(2_000)
+        repository.setNoteThresholdDb(30f)
+        assertEquals(800, repository.settings.first().fallSpeedMs)
+        assertEquals(20f, repository.settings.first().noteThresholdDb)
+    }
 }

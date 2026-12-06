@@ -1,18 +1,32 @@
 # Piano Coach — Progress Against `DESIGN.md`
 
 **Snapshot date:** 2026-12-06  
+
 **Design source:** `DESIGN.md` (final v1 design, 2026-12-04)  
-**Repository state:** commit `35b17f2` (M0–M2 vertical slice) plus uncommitted prompt/docs  
-**Test suite:** 168 tests, 0 failures (66 detector-core + 18 detector-cli + 29 chart-core + 13 practice-core + 42 app)  
+
+**Repository state:** commit `35b17f2` plus uncommitted full mono/poly v1 implementation
+
+**Test suite:** 304 tests, 0 failures (66 detector-core + 18 detector-cli + 40 chart-core + 25 practice-core + 155 app)
+
 **Modules present:** `:detector-core`, `:detector-cli`, `:chart-core`, `:practice-core`, `:app`  
-**Android app module:** present; debug build succeeds  
+
+**Android app module:** present; debug and signed release builds succeed
+
+**Release artifact:** `dist/Keyvee-1.0.0.apk` (version 1.0.0/code 1, 8,497,800 bytes, SHA-256 `79C303A86CA57B5340BCD307FC8CE5C1AC7A7689E05EEA9CA85EA4BE98CAED93`)
+
 **Android SDK:** installed at `C:\Users\asus\AppData\Local\Android\Sdk` (Platform 36, Build-Tools 36.0.0, Platform-Tools 37.0.3); `local.properties` set
 
 This document is an honest status map from the v1 product design to the code that
-exists today. The short version: the guided detector is validated, and the
-Android app now has MIDI import, Room/DataStore persistence, the library, and the
-practice UI with simulated input. The remaining product work is applying saved
-settings/session persistence, real `AudioRecord` capture, and lab mode/export.
+exists today. The complete v1 path is implemented: mono and polyphonic MIDI
+import, a mono/chord falling lane, chord-tone metrics, settings and session
+persistence, real `AudioRecord` detection through the wait-mode engine, and lab
+monitoring/tests/labels/clips/calibration/ZIP export. A signed release APK has
+been built and verified.
+
+The remaining gap is hardware acceptance. No Android device or emulator was
+available in this environment, so installation, real microphone accuracy, route
+changes, share-sheet behavior, p95 end-to-end latency, frame rate, cold start,
+memory and battery have not been measured on the target tablet.
 
 ---
 
@@ -23,35 +37,36 @@ settings/session persistence, real `AudioRecord` capture, and lab mode/export.
 | Guided note detection | **Implemented and validated** | Pure Kotlin/JVM DSP, onset detection, harmonic assignment, monophonic verifier, streaming engine, W1/W2 confirmation. |
 | Polyphonic guided verification | **Implemented beyond v1** | Expected note sets, chord-tone gates, missing/extra notes, register/octave guards. This is an intentional scope extension requested after v1 began. |
 | JVM workbench and metrics | **Implemented** | WAV replay, synthetic corpus generation, evaluation, CSV/Markdown reports, parameter sweeps, benchmarks, JSON analysis logs. |
-| MIDI import and chart generation | **Implemented** | Kotlin `SmfParser`, track selector and monophonic melody extractor in `:chart-core`; SAF import and preview in `:app`. |
-| Audio capture | **Not started** | The engine consumes float blocks, but there is no Android `AudioRecord`, permission flow, route handling or lifecycle integration. |
-| Practice UI / wait mode / feedback | **Implemented with simulated input** | Compose practice screen, falling lane, keyboard, wait-mode engine, pause/completion and debug correct/wrong controls exist. Real audio is wired in M3. |
-| Persistence / library / settings | **Partial** | Room songs/sessions, DataStore settings, import/library and song open/delete exist. Settings UI and session persistence wiring remain. |
-| Lab mode | **Partial, CLI-only** | `analyze`, `eval`, `sweep`, `bench`, `synth` and `summary` cover part of the validation workflow; the Android Lab screen is still a placeholder. |
-| Device / release validation | **Partial** | Debug APK builds; no real `AudioRecord`, microphone/room validation or release build yet. |
+| MIDI import and chart generation | **Implemented** | Kotlin `SmfParser`, track selector, monophonic extractor and multi-track polyphonic extractor; SAF mode/track selection and chord-aware preview. |
+| Audio capture | **Implemented, unit-tested** | `AudioRecord` PCM16 capture, source/sample-rate fallback, 512-sample blocks, monotonic timestamps, route callbacks and process-wide single-stream ownership. Real-device capture remains unverified. |
+| Practice UI / wait mode / feedback | **Implemented** | Mono/chord falling lane, full-set keyboard highlight, missing/extra hints, chord-tone recall, responsive layouts; fake controls are debug-only. Real-piano validation remains unverified. |
+| Persistence / library / settings | **Done** | Real settings UI, live fall-speed/gain/threshold application, lab developer gate, idempotent session persistence with chord tone fields and v1→v2 migration. |
+| Lab mode | **Implemented, unit-tested** | Android live monitor, mono/chord guided sequences, labels, optional clips, FFT/noise-floor calibration, T_NOTE save, ZIP export/share and clear. |
+| Device / release validation | **Release built; device pending** | Signed release APK verifies, is non-debuggable, has no `INTERNET`, and is 8.1 MiB. No device/emulator was attached for install or hardware acceptance. |
 
 The build plan in `DESIGN.md` is therefore not a linear “M0 done, M1 done” story.
-The project front-loaded the detection core and JVM workbench, then built M0,
-M1 and M2 with simulated input. The remaining product path is M1 settings/session
-polish, M3 audio capture, M4 lab/export and M5 device validation.
+The project front-loaded the detection core and JVM workbench, then built the
+Android vertical slice, settings/session persistence, real audio capture and the
+laboratory/export workflow, then completed polyphonic import/practice and release
+packaging. Hardware acceptance remains.
 
 ### DESIGN section map
 
 | `DESIGN.md` section | Current status |
 |---|---|
 | §5 Requirements (FR/NFR/AC) | Matrix below; detection and simulated-input product requirements largely met, real-audio/lab requirements not. |
-| §7 Product experience / core loop | **Partial**; screens and simulated-input practice loop exist; microphone capture and real feedback remain. |
-| §8 System architecture | **Partial**; detector core and app/data layers exist; `AudioRecord` and lab recorder do not. |
+| §7 Product experience / core loop | **Implemented**; real capture drives the practice loop, with applied settings and persisted completion. |
+| §8 System architecture | **Implemented**; detector core, app/data layers, `AudioRecord`, coordinator and lab recorder are present. |
 | §9 Audio and detection design | **Implemented with deviations**; event-driven windows, difference spectrum, assignment/verification. |
-| §10 MIDI import and chart generation | **Implemented**; SMF parser, track selector, melody extractor, SAF import and preview. |
-| §11 Data and persistence | **Implemented** for songs/sessions/settings; FileProvider/ZIP export remains for M4. |
-| §12 Lab / test mode | **Partial, CLI-only**; Android Lab screen is a placeholder. |
-| §13 Tech stack | **Implemented** for Kotlin/Compose/Room/DataStore/JUnit; audio/lab stack remains. |
+| §10 MIDI import and chart generation | **Implemented**; SMF parser, mono/poly extractors, mode/track selection, chord-aware preview. |
+| §11 Data and persistence | **Implemented** for songs/sessions/settings, chord tone metrics/migration and FileProvider/ZIP lab export. |
+| §12 Lab / test mode | **Implemented** on Android; device calibration/export validation remains. |
+| §13 Tech stack | **Implemented** for Kotlin/Compose/Room/DataStore/JUnit/audio/lab. |
 | §14 Project structure | **Multi-module by design**; `:app`, `:chart-core`, `:practice-core`, `:detector-core`, `:detector-cli`. |
-| §15 Testing and validation | **Partial**; 168 JVM/Android unit tests and corpus evaluation; no instrumented/UI/manual device tests. |
-| §16 Performance targets | **Detection latency only**; no UI/device/APK/memory/battery measurements. |
+| §15 Testing and validation | **Partial**; 304 JVM/Robolectric tests and corpus evaluation; no device/instrumented validation. |
+| §16 Performance targets | **Detection latency and APK size only**; no target-device UI/memory/battery/cold-start measurements. |
 | §17 Risks and mitigations | **Partially exercised**; alias/onset/noise risks covered by tests, real-room/device risks remain. |
-| §18 Build plan M0–M5 | **M0/M1a/M2 complete; M1 remainder partial; M3/M4/M5 pending.** |
+| §18 Build plan M0–M5 | **M0–M4 complete, M5 implemented/packaged; hardware acceptance pending.** |
 | §19 Future roadmap | **Not started**; guided polyphony is an early step beyond the original v1 scope. |
 | §20 Assumptions and deferred items | Most assumptions still apply; polyphony was pulled forward as a deliberate exception. |
 
@@ -83,11 +98,24 @@ polish, M3 audio capture, M4 lab/export and M5 device validation.
 - `chart-core`
   - SMF format 0/1 PPQ parser, tempo map, running status, track metadata.
   - Monophonic melody extractor (highest note per onset cluster).
+  - Polyphonic extractor for one or more selected tracks (10 ms onset groups,
+    sorted/deduplicated chord tones, lowest+highest+strongest 12-note cap).
 - `practice-core`
-  - Wait-mode practice engine, accuracy counters, pause/resume/restart/skip.
+  - Wait-mode practice engine, step accuracy, chord-tone recall, missing/extra
+    sets, live fall-speed update, pause/resume/restart/skip.
 - `app`
-  - Compose library/import/practice/settings placeholders and practice UI.
-  - Room songs/sessions, DataStore settings, SAF import, preview, song open/delete.
+  - Compose library/import/practice/settings/lab screens.
+  - Mono (Melody) and poly (Full piano) SAF import, mode/track selection and
+    chord-aware preview.
+  - Room songs/sessions, DataStore settings, song open/delete.
+  - `AudioRecord` capture, detector coordinator, one-stream ownership, route/error UI
+    and lifecycle start/stop.
+  - Multi-bar chord lane, all-tone keyboard highlight, missing/extra feedback,
+    chord-tone completion metric, responsive phone/tablet layouts.
+  - Applied fall speed, note labels, input gain, T_NOTE and release developer gate.
+  - Idempotent practice-session persistence on completion with tone metrics.
+  - Lab mono/chord monitor, guided tests, labels, WAV clips, calibration,
+    ZIP export/share and clear.
   - Microphone permission gate and debug-only fake correct/wrong input.
 - `tools/`
   - Offline corpus preparation and sample rendering:
@@ -97,16 +125,17 @@ polish, M3 audio capture, M4 lab/export and M5 device validation.
     `render_song_corpus.py`, `make_monophonic_manifest.py`,
     `inspect_audio.py`, `inspect_window.py`.
 
-### 2.2 Not present
+### 2.2 Not yet validated
 
-- No `AudioRecord` capture or audio-route handling. The mic permission gate
-  exists, but it does not start capture yet.
-- No detector-to-practice audio coordinator.
-- No real settings UI (placeholder only).
-- No practice-session persistence wiring.
-- No FileProvider, lab recorder, audio clips, ZIP export or calibration UI.
+- No device or emulator was attached during this implementation, so real
+  microphone levels, source/rate fallback, route changes and p95 latency were
+  not measured.
+- The Android share sheet and runtime FileProvider grant were not manually
+  exercised. ZIP contents/labels are covered by JVM tests.
 - No on-device instrumented tests; Compose UI tests run through Robolectric on
   the JVM.
+- App install/launch, real chord detection, route recovery, ZIP share, frame
+  pacing, cold start, memory and battery remain target-tablet work.
 
 Gradle modules:
 
@@ -136,22 +165,22 @@ Status legend:
 | FR-1 | Import MIDI through Android SAF | **DONE** | `ActivityResultContracts.OpenDocument` + `ImportRepository`; tests. |
 | FR-2 | Parse SMF format 0/1, PPQ; reject format 2/SMPTE | **DONE** | `SmfMidiParser`; format 2/SMPTE/malformed tests. |
 | FR-3 | Track metadata and user track selection | **DONE** | `MidiTrackSelector`, track picker and default heuristic. |
-| FR-4 | Extract monophonic melody chart | **DONE** | `MonophonicMelodyExtractor` with highest-note-per-onset behavior. |
-| FR-5 | Preview chart before saving | **DONE** | Import preview with count/range/notes; tests. |
+| FR-4 | Extract monophonic melody chart | **DONE** | `MonophonicMelodyExtractor` with unchanged highest-note-per-onset behavior. |
+| FR-5 | Preview chart before saving | **DONE** | Mono/poly preview with steps, total notes, max chord, range and first 8 step labels; tests. |
 | FR-6 | Persist/list/open/delete songs | **DONE** | Room `songs`/`sessions`, `SongRepository`, library UI. |
 | FR-7 | Falling-key practice screen | **DONE** | Compose keyboard, falling lane, hit line, progress and completion. |
-| FR-8 | Wait mode advances only on detected note | **PARTIAL** | `WaitModePracticeEngine` + UI exist; real detection wiring is M3. |
-| FR-9 | Capture mic and run guided detection | **PARTIAL** | Guided detection is implemented; capture is WAV replay only, not `AudioRecord`. |
-| FR-10 | Correct detection → success feedback + advance | **PARTIAL** | UI feedback/advance works with simulated input; M3 supplies real events. |
-| FR-11 | Wrong/absent → no advance + hint | **PARTIAL** | Wrong/none UI and wait mode work with simulated input; M3 supplies real events. |
-| FR-12 | Track first-try accuracy and show summary | **PARTIAL** | In-app accuracy/completion UI exists; session persistence/History remains. |
+| FR-8 | Wait mode advances only on detected note | **DONE** | `PracticeAudioCoordinator` feeds real detector decisions into `WaitModePracticeEngine`; unit tests cover phase gating and duplicate suppression. |
+| FR-9 | Capture mic and run guided detection | **DONE** | `AudioRecord` capture is wired to `DetectorSession`; real-device accuracy remains unverified. |
+| FR-10 | Correct detection → success feedback + advance | **DONE** | Correct events advance through the real path and drive feedback; unit/UI tests pass. |
+| FR-11 | Wrong/absent → no advance + hint | **DONE** | Wrong/none events stay on the step and preserve the expected-note hint. |
+| FR-12 | Track first-try accuracy and show summary | **DONE** | Step accuracy plus chord-tone recall, completion summary, and exactly-once Room persistence with stable run IDs. |
 | FR-13 | Pause/resume/restart/skip | **DONE** | Wait-mode engine and pause overlay actions. |
-| FR-14 | Settings for speed/labels/gain/lab | **PARTIAL** | DataStore repository exists; settings UI is still a placeholder. |
-| FR-15 | Hidden lab/test mode with live monitor, tests, labels, audio, export | **PARTIAL** | CLI workbench covers analysis/evaluation/sweeps; no Android lab, mic clips, manual labels or ZIP. |
-| FR-16 | Tablet/phone responsive landscape layout | **PARTIAL** | Compose responsive layout exists; manual tablet/phone verification pending. |
+| FR-14 | Settings for speed/labels/gain/lab | **DONE** | Real settings UI; fall speed, labels, gain, T_NOTE and lab access are persisted and applied. |
+| FR-15 | Hidden lab/test mode with live monitor, tests, labels, audio, export | **DONE** | Android lab monitor, guided sequences, labels, clips, calibration, ZIP export/share and clear; device validation pending. |
+| FR-16 | Tablet/phone responsive landscape layout | **PARTIAL** | Compose has phone/tablet layouts and 2x-font-scale tests; manual device verification pending. |
 | FR-17 | Fully offline, no `INTERNET` permission | **DONE** | Manifest has no `INTERNET`; all processing is local. |
-| FR-18 | Handle permission/audio/MIDI/background failures | **PARTIAL** | Permission gate and MIDI errors exist; audio-route/background capture is M3. |
-| FR-19 | Accessibility: descriptions, color+icon, haptics | **PARTIAL** | Practice UI has content descriptions/haptics; full accessibility pass is M5. |
+| FR-18 | Handle permission/audio/MIDI/background failures | **DONE** | Permission gate, capture error/route messaging, retry, lifecycle stop and MIDI error mapping are implemented; hardware paths remain unverified. |
+| FR-19 | Accessibility: descriptions, color+icon, haptics | **PARTIAL** | Keys, bars/sets and feedback have semantics; success/wrong haptics and color+icon are implemented. TalkBack/device traversal remains unverified. |
 
 ### 3.2 Non-functional requirements
 
@@ -163,25 +192,25 @@ Status legend:
 | NFR-4 | 60 fps practice UI | **PARTIAL** | Compose UI exists; frame rate not measured on device. |
 | NFR-5 | Cold start <2 s; MIDI import <2 s | **PARTIAL** | App builds; timings not measured. |
 | NFR-6 | <150 MB during practice | **N/A** | Not measured on device. |
-| NFR-7 | APK <20 MB, no ML model | **DONE** | Debug APK is 12.2 MB (12,177,225 bytes); no model asset. |
-| NFR-8 | Stop capture on pause/background | **NOT STARTED** | No capture lifecycle. |
+| NFR-7 | APK <20 MB, no ML model | **DONE** | Signed release APK is 8.1 MiB (8,497,800 bytes); no model asset. |
+| NFR-8 | Stop capture on pause/background | **DONE** | Practice and lab lifecycle observers stop/release capture; resume re-arms through a fresh detector session. |
 | NFR-9 | minSdk 26, target/compile 36 | **DONE** | `app/build.gradle.kts`: minSdk 26, target/compile 36. |
-| NFR-10 | No audio leaves device unless exported | **PARTIAL** | Core/CLI process local files only; no Android lab/export path to verify. |
-| NFR-11 | No crashes on denial/route change/malformed input | **PARTIAL** | Permission denial and malformed MIDI handled; route/audio capture is M3. |
+| NFR-10 | No audio leaves device unless exported | **DONE** | No network permission/code path; lab audio is local and only shared through the explicit FileProvider intent. |
+| NFR-11 | No crashes on denial/route change/malformed input | **DONE** | Automated tests cover permission/capture/route failure state, malformed MIDI and retry paths; device paths unverified. |
 
 ### 3.3 Acceptance criteria
 
 | ID | Criterion | Status | Evidence / gap |
 |---|---|---|---|
-| AC-1 | Valid MIDI imports, chart first/last notes match | **PARTIAL** | Import test passes; manual real-device check pending. |
+| AC-1 | Valid MIDI imports, chart first/last notes match | **PARTIAL** | Mono and poly import/repository/extractor tests pass; manual real-device check pending. |
 | AC-2 | 15-note C-major scale ≥95%, no false advances | **PARTIAL** | Real scale recordings: 15/15, 0 false advances in both recordings. Not through the Android UI/mic. |
-| AC-3 | Wrong key within ±12 does not advance | **PARTIAL** | Engine tests: wrong semitone never CORRECT; synthetic corpus 0 false advances. Real-audio UI wiring is M3. |
-| AC-4 | Repeated note requires a new attack | **PARTIAL** | `DetectorEngineTest` repeated-note test passes; no UI. |
-| AC-5 | Feedback ≤150 ms p95 | **PARTIAL** | Core p95 149.3 ms; UI/audio path absent. |
-| AC-6 | Usable on 10-inch tablet and 6-inch phone | **PARTIAL** | Responsive Compose layout exists; device manual check pending. |
-| AC-7 | Lab ZIP with labeled JSON + audio, shareable | **NOT STARTED** | CLI has JSON/CSV/Markdown, but no ZIP, audio clips or Android share sheet. |
+| AC-3 | Wrong key within ±12 does not advance | **PARTIAL** | Engine and coordinator tests cover wrong-note non-advance; real microphone validation remains. |
+| AC-4 | Repeated note requires a new attack | **PARTIAL** | Detector repeated-note tests plus practice/lab stale-event guards pass; real microphone re-arm remains unverified. |
+| AC-5 | Feedback ≤150 ms p95 | **PARTIAL** | Core p95 149.3 ms; audio/UI path implemented but not measured on hardware. |
+| AC-6 | Usable on 10-inch tablet and 6-inch phone | **PARTIAL** | Robolectric phone/tablet layouts pass; device manual check pending. |
+| AC-7 | Lab ZIP with labeled JSON + audio, shareable | **PARTIAL** | ZIP/WAV/labeled JSON tests pass and the FileProvider chooser is implemented; share sheet was not device-verified. |
 | AC-8 | No `INTERNET` permission; works in airplane mode | **DONE** | Manifest has no `INTERNET`; app is local-only. |
-| AC-9 | Pause/background stops microphone; resume re-arms | **NOT STARTED** | No microphone capture. |
+| AC-9 | Pause/background stops microphone; resume re-arms | **PARTIAL** | Lifecycle and fake-capture tests pass; real background/foreground behavior remains device-unverified. |
 | AC-10 | Malformed/unsupported MIDI gives friendly error | **DONE** | Parser/import error mapping and tests. |
 
 ---
@@ -192,15 +221,15 @@ Status legend:
 
 | DESIGN component | Current state |
 |---|---|
-| Jetpack Compose UI | **Implemented** for library/import/practice/settings/lab placeholder |
-| ViewModels / StateFlow | **Implemented** in practice/import/library |
-| `PracticeEngine` (wait mode, scoring) | **Implemented** in `:practice-core`; real audio input is M3 |
+| Jetpack Compose UI | **Implemented** for library/import/practice/settings/lab |
+| ViewModels / StateFlow | **Implemented** in practice/import/library/settings/lab |
+| `PracticeEngine` (wait mode, scoring) | **Implemented** in `:practice-core`; driven by real audio through the coordinator |
 | `ChartGenerator` (MIDI → chart) | **Implemented** in `:chart-core` |
-| `AudioCapture` (`AudioRecord`) | **Not started** |
+| `AudioCapture` (`AudioRecord`) | **Implemented and unit-tested**; hardware validation pending |
 | `PitchDetector` / DSP | **Implemented** in `detector-core` |
 | `SongRepository` / `SessionRepository` | **Implemented** in Room-backed `:app` data layer |
-| `SettingsRepository` | **Implemented** with DataStore; settings UI is a placeholder |
-| `LabRecorder` / export | **Partial CLI**: analyze/eval/sweep/bench; no recorder/ZIP |
+| `SettingsRepository` | **Implemented** with DataStore and a real settings UI |
+| `LabRecorder` / export | **Implemented** with clips, labels, calibration and ZIP export |
 | Room / DataStore / JSON files | **Implemented** for songs/sessions/settings |
 | Compose keyboard/falling lane | **Implemented** |
 
@@ -220,19 +249,30 @@ WAV file
   -> CLI JSON / evaluation report / CSV
 ```
 
-The app-side flow (SAF import → `chart-core` → Room → practice UI → simulated
-correct/wrong input → UI feedback) is implemented. The remaining path is
-`AudioRecord` → `DetectorEngine` → practice UI → session summary; that is M3.
+The app-side flow is implemented end-to-end:
+
+```text
+SAF import -> chart-core -> Room library -> practice UI
+AudioRecord (512-sample PCM16 blocks)
+  -> DetectorSession / DetectorEngine
+  -> PracticeAudioCoordinator
+  -> WaitModePracticeEngine
+  -> Compose feedback + Room session on completion
+```
+
+Lab mode uses the same capture and detector objects, adds optional recorder
+clips/labels, and exports a local ZIP through FileProvider.
 
 ### 4.3 Threading and lifecycle
 
 - The detector engine is synchronous and caller-driven. `Replay` feeds blocks on
   one thread.
 - The app uses coroutines/`StateFlow`, Compose lifecycle collection and ViewModels.
-- There is no `AudioRecord` thread, real-time capture lifecycle, foreground-state
-  handling or audio-route callback yet; that is M3.
-- `setArmed`, `reset`, `setExpected` and cooldown state provide some of the
-  primitives that a future practice lifecycle will use.
+- `AudioRecord` reads run on a dedicated priority thread. Compose lifecycle
+  observers start/stop capture; resume creates a fresh detector session so the
+  onset/noise baseline is rebuilt.
+- One process-wide lease prevents practice and lab from recording simultaneously.
+  Route callbacks stop the stream and surface a recoverable message.
 
 ### 4.4 Project structure
 
@@ -273,7 +313,7 @@ Android app remains a thin capture/UI layer.
 
 | Design area | Implementation |
 |---|---|
-| Sample rate / channels | 48 kHz mono WAV replay; Android 44.1/48 kHz fallback not implemented. |
+| Sample rate / channels | Android mono PCM16 capture prefers 48 kHz and falls back to 44.1 kHz, using the actual `AudioRecord` rate; the detector is configured to the same rate. |
 | Framing / window | Hann window; note FFT 2048 or 4096 samples; onset frame 1024 / hop 512. |
 | DC / FFT / spectrum | `DcBlocker`, radix-2 `Fft`, `Spectrum.power`. |
 | Noise floor | `NoiseFloorTracker` with per-bin floor and quiet-reference initialization. |
@@ -399,14 +439,16 @@ Important boundaries:
 
 ### 7.1 Test suite
 
-**168 tests, 0 failures** (66 detector-core, 18 detector-cli, 29 chart-core,
-13 practice-core, 42 app), run with:
+**304 tests, 0 failures** (66 detector-core, 18 detector-cli, 40 chart-core,
+25 practice-core, 155 app), run with:
 
 ```powershell
 $env:JAVA_HOME='C:\Users\asus\AppData\Local\keyvee-tools\jdk-21.0.13.1+2'
 $env:Path="$env:JAVA_HOME\bin;$env:Path"
-.\gradlew.bat :detector-core:test :detector-cli:test :chart-core:test `
-  :practice-core:test :app:testDebugUnitTest --rerun-tasks --console=plain
+.\gradlew.bat :app:assembleDebug :detector-core:test :detector-cli:test `
+  :chart-core:test :practice-core:test :app:testDebugUnitTest `
+  --rerun-tasks --console=plain `
+  '-Pksp.incremental=false' '-Pkotlin.incremental=false'
 ```
 
 Core tests cover:
@@ -503,17 +545,36 @@ Interpretation:
 | Milestone | Status | Notes |
 |---|---|---|
 | **M0 — Skeleton** | **DONE** | Android app module, Compose theme/navigation, permission scaffold and shared contracts build successfully. |
-| **M1 — MIDI import and library** | **PARTIAL** | SMF parser, track selection, melody extraction, import UI, library and Room/DataStore are implemented. Settings UI and practice-session persistence wiring remain. |
-| **M2 — Practice UI with simulated input** | **DONE with simulated input** | Keyboard Canvas, falling lane, wait-mode engine, progress, pause/completion and debug correct/wrong controls exist. Real audio is M3. |
-| **M3 — Audio capture and detection** | **PARTIAL — core complete** | Detector core, W1/W2, soft fallback, tracker priming, config and CLI replay are done. `AudioRecord`, permission flow, Android integration and practice-engine wiring are not. |
-| **M4 — Lab mode and calibration** | **PARTIAL — CLI only** | `analyze`/`eval`/`sweep`/`bench`/`synth`/`summary` exist. No Android live monitor, guided test UI, manual labels, audio clips, ZIP export or device calibration. |
-| **M5 — Polish and validation** | **NOT STARTED** | No phone layout, error handling, accessibility, performance validation, release build or acceptance run. |
+| **M1 — MIDI import and library** | **DONE** | SMF parser, track selection, melody extraction, import UI, library, settings/session persistence, applied settings and lab visibility are implemented. |
+| **M2 — Practice UI with simulated input** | **DONE** | Keyboard Canvas, falling lane, wait-mode engine, progress, pause/completion and debug controls exist, now driven by real audio. |
+| **M3 — Audio capture and detection** | **DONE, unit-tested** | `AudioRecord`, source/rate fallback, route handling, full expected-set detector session, practice coordinator, stale-attempt gating and lifecycle wiring are implemented. Hardware validation remains. |
+| **M4 — Lab mode and calibration** | **DONE, unit-tested** | Android live monitor, mono/chord guided tests, labels, clips, FFT calibration, T_NOTE save, ZIP export/share and clear are implemented. Hardware validation remains. |
+| **M5 — Polish and validation** | **IMPLEMENTED/PACKAGED; DEVICE PENDING** | Responsive/accessibility/error work, clean lint, signed release APK and verification are complete. Target-tablet acceptance and performance measurement remain. |
 
 The project is therefore best described as:
 
-> **M0/M1a/M2 are implemented; M1 remainder is settings/session polish; M3's
-> detector core exists but the Android `AudioRecord` integration is next; M4
-> and M5 remain.**
+> **M0 through M4 are implemented and unit-tested; M5 product work and release
+> packaging are complete. Target-tablet acceptance and performance measurement
+> remain the only unresolved milestone item.**
+
+### 8.1 Signed release evidence
+
+| Check | Result |
+|---|---|
+| Build | `.\gradlew.bat :app:assembleRelease` — success |
+| Artifact | `dist/Keyvee-1.0.0.apk` — 8,497,800 bytes |
+| SHA-256 | `79C303A86CA57B5340BCD307FC8CE5C1AC7A7689E05EEA9CA85EA4BE98CAED93` |
+| Version | `com.keyvee.pianocoach` 1.0.0, versionCode 1 |
+| SDK | min 26, target 36 |
+| Debuggable | false |
+| Signature | APK Signature Scheme v2 verified; RSA-2048, `CN=Keyvee` |
+| ZIP alignment | `zipalign -c -v 4` successful |
+| Permissions | `RECORD_AUDIO` + generated `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; no `INTERNET` |
+| Install | **Not run** — `adb devices` returned no attached device |
+
+The keystore is kept outside the repository at
+`%USERPROFILE%\.keyvee\keyvee-release.jks`; `keystore.properties` and `dist/`
+are gitignored.
 
 ---
 
@@ -524,14 +585,14 @@ The project is therefore best described as:
 | Kotlin 2.x | **Used**; JVM toolchain 21 |
 | Jetpack Compose + Material 3 | **Used** for library/import/practice/settings/lab screens |
 | Navigation Compose | **Used**; single-activity `AppNavHost` |
-| ViewModel + StateFlow | **Used** in practice/import/library ViewModels |
+| ViewModel + StateFlow | **Used** in practice/import/library/settings/lab ViewModels |
 | Kotlin Coroutines + Flow | **Used** in app/data/practice; detector core remains synchronous |
-| Android `AudioRecord` | **Not started**; M3 |
+| Android `AudioRecord` | **Implemented**; hardware validation pending |
 | Custom Kotlin DSP | **Implemented** |
 | Custom SMF parser | **Implemented** in `:chart-core` |
 | Room + DataStore | **Implemented** for songs/sessions/settings |
-| `kotlinx.serialization` JSON | **Used** by CLI manifests/analysis logs |
-| SAF + `FileProvider` | **SAF import implemented**; FileProvider/ZIP export is M4 |
+| `kotlinx.serialization` JSON | **Used** by CLI manifests/analysis logs and lab ZIP logs |
+| SAF + `FileProvider` | **Implemented** for MIDI import and lab ZIP sharing |
 | Manual `AppContainer` | **Implemented** |
 | JUnit4/Truth/MockK/Turbine/Compose UI Test | JUnit 5 + kotlin.test for JVM modules; JUnit4/Robolectric/Compose UI tests for app |
 | Gradle Kotlin DSL + version catalog | **Used** (`libs.versions.toml` via root convention) |
@@ -546,15 +607,14 @@ testable. The CLI uses `kotlinx.serialization` and JUnit 5.
 
 ### 10.1 Product gaps
 
-1. **No MIDI import or chart generation.** The app cannot yet turn a MIDI file
-   into a practice chart.
-2. **No microphone capture.** Detection is validated on WAV files, not
-   `AudioRecord` on the target tablet.
-3. **No practice UI or wait-mode product loop.** The detector emits decisions;
-   the falling-key experience does not exist.
-4. **No persistence, library, settings or lab export.**
-5. **No Android permissions, lifecycle, audio-route or background handling.**
-6. **No accessibility or responsive layout.**
+1. **No hardware validation.** The `AudioRecord` path is unit-tested but has not
+   been exercised with a real microphone, piano or route change.
+2. **No end-to-end latency measurement.** Core detector latency exists; capture,
+   scheduling and UI latency have not been measured on a device.
+3. **No device share-sheet check.** ZIP creation and labeled JSON are tested;
+   FileProvider grants and Android sharing were not manually exercised.
+4. **No real-room tuning session.** Calibration is implemented, but its suggested
+   T_NOTE has not been validated on the target piano/tablet.
 
 ### 10.2 Detection gaps
 
@@ -577,30 +637,43 @@ testable. The CLI uses `kotlinx.serialization` and JUnit 5.
 
 ### 10.3 Engineering gaps
 
-1. Debug APK builds; no release build, APK size, memory, cold-start or CPU measurements.
+1. Signed release APK builds and verifies; no device memory, cold-start or CPU measurements.
 2. No on-device instrumented tests; app unit/Compose tests run on the JVM.
 3. No CI configuration for Android/device tests (the JVM suite runs locally).
-4. M0/M1/M2 code is committed (`35b17f2`); M1 remainder and M3/M4 are not
-   implemented yet. The prompt/docs are uncommitted on top of it.
+4. The full v1 implementation is uncommitted on top of `35b17f2`.
+
+### 10.4 Target-tablet acceptance checklist
+
+Automated coverage is green; the following must be completed on the target
+tablet because no ADB device was attached here.
+
+- [ ] Install `dist/Keyvee-1.0.0.apk` with `adb install -r` and launch it.
+- [ ] Confirm Release hides Lab until Settings → About is tapped seven times
+      (or long-pressed), and that debug fake-input controls are absent.
+- [ ] Import one monophonic MIDI and one multi-track polyphonic MIDI; verify
+      preview counts/ranges and that the mono chart matches the old behavior.
+- [ ] Verify chord bars, all expected keys highlighted, chord status/hints,
+      partial chord non-advance, extras non-rejection, and chord-tone recall.
+- [ ] Confirm one session row per completion with both tone metrics.
+- [ ] M3: 48/44.1 kHz and UNPROCESSED/MIC fallback, gain/T_NOTE, pause/background
+      stop, resume re-arm, route recovery and p95 ≤150 ms.
+- [ ] M4: live monitor, mono/chord sequences, labels, 1.5 s clips, calibration,
+      ZIP export/share and clear data.
+- [ ] M5: phone/tablet landscape, 2x font scale, TalkBack, 60 fps, cold start,
+      import time, memory, APK install and a 15-minute dropout/CPU/battery run.
+- [ ] Verify airplane mode and confirm no `INTERNET` permission/upload path.
 
 ---
 
 ## 11. Recommended next steps
 
-1. **Keep the M0/M1/M2 checkpoint green** (`1f0ed8e`) while finishing the next
-   phase.
-2. **Finish M1 remainder**: real settings UI, apply fall speed/note labels, and
-   persist one practice-session row per completed run.
-3. **Implement M3**: `AudioRecord`, input gain/T_NOTE from settings, detector
-   session, practice coordinator, lifecycle/route handling and permission-denial
-   behavior.
-4. **Implement M4**: lab live monitor, guided tests, labels, audio clips,
-   calibration and ZIP export/share.
-5. **Run real-device validation** for correct/wrong/silent/repeated notes,
+1. **Run real-device validation** for correct/wrong/silent/repeated notes,
    pause/background, route changes and p95 latency.
-6. **Run D6 real-room corpus validation** on the target tablet.
-7. **M5 polish**: phone layout, accessibility, performance, release build,
-   acceptance criteria.
+2. **Run M4 device checks**: guided sequences, labels, clips, calibration,
+   ZIP export, share sheet and clear data.
+3. **Run D6 real-room corpus validation** on the target tablet.
+4. **Install the signed release** (`dist/Keyvee-1.0.0.apk`) and run the full
+   mono/poly, M3, M4 and M5 acceptance checklist.
 
 ---
 
@@ -611,8 +684,10 @@ testable. The CLI uses `kotlinx.serialization` and JUnit 5.
 ```powershell
 $env:JAVA_HOME='C:\Users\asus\AppData\Local\keyvee-tools\jdk-21.0.13.1+2'
 $env:Path="$env:JAVA_HOME\bin;$env:Path"
-.\gradlew.bat :detector-core:test :detector-cli:test :chart-core:test `
-  :practice-core:test :app:testDebugUnitTest --rerun-tasks --console=plain
+.\gradlew.bat :app:assembleDebug :detector-core:test :detector-cli:test `
+  :chart-core:test :practice-core:test :app:testDebugUnitTest `
+  --rerun-tasks --console=plain `
+  '-Pksp.incremental=false' '-Pkotlin.incremental=false'
 ```
 
 ### 12.2 Synthetic and real corpora
@@ -664,6 +739,7 @@ python tools/render_liszt_consolation.py
 - `README.md` — user-facing build and results summary.
 - `IMPLEMENTATION_PROMPT.md` — M0 prerequisites plus parallel M1/M2 subagent briefs.
 - `IMPLEMENTATION_PROMPT_M1_M3_M4.md` — M1 remainder, M3 audio capture and M4 lab/export briefs.
+- `IMPLEMENTATION_PROMPT_V1_COMPLETE.md` — full mono + poly v1, M5 polish and signed release APK prompt.
 
 ---
 
@@ -671,8 +747,10 @@ python tools/render_liszt_consolation.py
 
 The project has a deterministic, offline guided detector that meets the 95%
 target on every in-scope sample-rendered piano excerpt, plus an Android app with
-MIDI import, chart generation, Room/DataStore persistence, library, and a
-practice UI running on simulated input.
+mono/poly MIDI import, chord practice/metrics, Room/DataStore persistence, a
+settings-driven UI, a real `AudioRecord`/detector path, an Android lab with
+calibration/ZIP export, and a signed verified release APK. All 304 automated
+tests pass, debug lint is clean, and the release has no `INTERNET` permission.
 
-The remaining product path is M1 settings/session polish, M3 `AudioRecord` and
-detector integration, M4 lab/calibration/export, and M5 real-device validation.
+The remaining path is installing the release on the target tablet and measuring
+the hardware acceptance criteria.

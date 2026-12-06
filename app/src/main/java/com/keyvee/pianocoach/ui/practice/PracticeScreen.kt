@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -46,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,11 +74,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.keyvee.chart.Chart
 import com.keyvee.pianocoach.BuildConfig
+import com.keyvee.pianocoach.audio.AudioCaptureError
+import com.keyvee.pianocoach.audio.AudioCaptureFactory
+import com.keyvee.pianocoach.audio.AudioRecordFactory
+import com.keyvee.pianocoach.audio.DetectorSessionFactory
 import com.keyvee.pianocoach.data.AppDataLayer
+import com.keyvee.pianocoach.data.AppSettings
 import com.keyvee.pianocoach.di.LocalAppContainer
 import com.keyvee.pianocoach.ui.components.PianoKeyboard
 import com.keyvee.pianocoach.ui.components.PianoLayout
@@ -91,8 +102,9 @@ import com.keyvee.pianocoach.ui.theme.PianoCoachTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 
-private const val FALL_ANIMATION_MS = 450
+private const val DEFAULT_FALL_ANIMATION_MS = 450
 private const val WRONG_HINT_DURATION_MS = 1_500L
 private const val NO_DETECTION_HINT_DELAY_MS = 2_000L
 private const val SUCCESS_LABEL_DURATION_MS = 700L
@@ -120,13 +132,27 @@ private data class FeedbackMessage(
 fun PracticeScreen(
     songId: String,
     onExit: () -> Unit,
-    onSettings: () -> Unit = {}
+    onSettings: () -> Unit = {},
+    audioCaptureFactory: AudioCaptureFactory? = null,
+    detectorSessionFactory: DetectorSessionFactory? = null
 ) {
     val context = LocalContext.current
     val container = LocalAppContainer.current
+    val fallbackAudioCaptureFactory = remember(context.applicationContext) {
+        AudioRecordFactory(context.applicationContext)
+    }
+    val resolvedAudioCaptureFactory = audioCaptureFactory
+        ?: container?.audioCaptureFactory
+        ?: fallbackAudioCaptureFactory
+    val resolvedDetectorSessionFactory =
+        detectorSessionFactory ?: container?.detectorSessionFactory
     val dataLayer = container?.dataLayer ?: remember(context.applicationContext) {
         AppDataLayer.getInstance(context)
     }
+    val settingsFlow = remember(dataLayer) {
+        dataLayer.settingsRepository.settings.map<AppSettings, AppSettings?> { it }
+    }
+    val appSettings by settingsFlow.collectAsStateWithLifecycle(initialValue = null)
 
     var chart by remember(songId) { mutableStateOf<Chart?>(null) }
     var loading by remember(songId) { mutableStateOf(true) }
@@ -153,22 +179,42 @@ fun PracticeScreen(
     }
 
     when {
-        loading -> PracticeLoadingContent(onExit = onExit)
+        loading || (chart != null && appSettings == null) ->
+            PracticeLoadingContent(onExit = onExit)
         else -> {
             val loadedChart = chart
-            if (loadedChart != null) {
-                val factory = remember(loadedChart.songId) {
-                    PracticeViewModel.factory(chart = loadedChart)
+            val loadedSettings = appSettings
+            if (loadedChart != null && loadedSettings != null) {
+                val songRepository = dataLayer.songRepository
+                val factory = remember(
+                    loadedChart.songId,
+                    loadedSettings.fallSpeedMs,
+                    songRepository,
+                    resolvedAudioCaptureFactory,
+                    resolvedDetectorSessionFactory
+                ) {
+                    PracticeViewModel.factory(
+                        chart = loadedChart,
+                        fallDurationMs = loadedSettings.fallSpeedMs.toLong(),
+                        sessionWriter = { songRepository.saveSession(it) },
+                        audioCaptureFactory = resolvedAudioCaptureFactory,
+                        detectorSessionFactory = resolvedDetectorSessionFactory,
+                        settingsProvider = { loadedSettings }
+                    )
                 }
                 val practiceViewModel: PracticeViewModel = viewModel(
                     key = "practice-${loadedChart.songId}",
                     factory = factory
                 )
+                practiceViewModel.updateSettings(loadedSettings)
                 PracticeScreen(
                     viewModel = practiceViewModel,
                     onExit = onExit,
-                    onSettings = onSettings
+                    onSettings = onSettings,
+                    showNoteNames = loadedSettings.showNoteNames
                 )
+            } else if (loadedChart != null) {
+                PracticeLoadingContent(onExit = onExit)
             } else {
                 PracticeLoadErrorContent(
                     message = errorMessage.orEmpty(),
@@ -243,9 +289,33 @@ private fun PracticeLoadErrorContent(
 internal fun PracticeScreen(
     viewModel: PracticeViewModel,
     onExit: () -> Unit,
-    onSettings: () -> Unit = {}
+    onSettings: () -> Unit = {},
+    showNoteNames: Boolean = true
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val audioError by viewModel.audioError.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START,
+                Lifecycle.Event.ON_RESUME -> viewModel.startAudio()
+
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY -> viewModel.stopAudio()
+
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopAudio()
+        }
+    }
+
     PracticeScreenContent(
         state = state,
         actions = PracticeActions(
@@ -259,7 +329,11 @@ internal fun PracticeScreen(
             onQuit = { viewModel.quit(onExit) }
         ),
         onSettings = onSettings,
-        showDebugControls = BuildConfig.DEBUG
+        showDebugControls = BuildConfig.DEBUG,
+        showNoteNames = showNoteNames,
+        fallAnimationMs = viewModel.fallDurationMs.toInt(),
+        audioError = audioError,
+        onRetryAudio = viewModel::retryAudio
     )
 }
 
@@ -268,7 +342,11 @@ internal fun PracticeScreenContent(
     state: PracticeUiState,
     actions: PracticeActions,
     onSettings: () -> Unit = {},
-    showDebugControls: Boolean = false
+    showDebugControls: Boolean = false,
+    showNoteNames: Boolean = true,
+    fallAnimationMs: Int = DEFAULT_FALL_ANIMATION_MS,
+    audioError: AudioCaptureError? = null,
+    onRetryAudio: () -> Unit = {}
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -293,12 +371,40 @@ internal fun PracticeScreenContent(
         } else {
             (maxHeight * 0.34f).coerceIn(88.dp, 124.dp)
         }
-        val whiteKeyCount = if (tablet) 29 else 15
-        val chartMinMidi = state.notes.minOfOrNull { it.midi } ?: 48
-        val chartMaxMidi = state.notes.maxOfOrNull { it.midi } ?: 84
-        val activeMidi = state.currentNote?.midi
-            ?: state.expectedMidis.firstOrNull()
-            ?: chartMinMidi
+        val chartExpectedMidis = state.notes.flatMap { note ->
+            note.expectedMidis.ifEmpty { listOf(note.midi) }
+        }
+        val chartMinMidi = chartExpectedMidis.minOrNull() ?: 48
+        val chartMaxMidi = chartExpectedMidis.maxOrNull() ?: 84
+        val currentExpectedMidis = state.expectedMidis
+            .ifEmpty {
+                state.currentNote
+                    ?.let { note -> note.expectedMidis.ifEmpty { listOf(note.midi) } }
+                    .orEmpty()
+            }
+            .distinct()
+            .sorted()
+        // A chord stays centered as a set; mono charts keep the historic highest-note anchor.
+        val activeMidi = if (currentExpectedMidis.size > 1) {
+            currentExpectedMidis[(currentExpectedMidis.size - 1) / 2]
+        } else {
+            state.currentNote?.midi
+                ?: currentExpectedMidis.firstOrNull()
+                ?: chartMinMidi
+        }
+        val chordWhiteCount = if (currentExpectedMidis.size > 1) {
+            (currentExpectedMidis.first()..currentExpectedMidis.last())
+                .count { PianoLayout.isWhiteKey(it) } + 2
+        } else {
+            15
+        }
+        // Widen for the whole active chord rather than clipping its outer tones.
+        // Normal mono practice keeps the historic 29/15-key windows.
+        val whiteKeyCount = if (tablet) {
+            maxOf(29, chordWhiteCount.coerceAtMost(PianoLayout.whiteMidiCount()))
+        } else {
+            chordWhiteCount.coerceIn(15, PianoLayout.whiteMidiCount())
+        }
         val keyboardWindow = remember(
             activeMidi,
             chartMinMidi,
@@ -324,7 +430,11 @@ internal fun PracticeScreenContent(
             keyboardWindow = keyboardWindow,
             screenPadding = screenPadding,
             onSettings = onSettings,
-            showDebugControls = showDebugControls
+            showDebugControls = showDebugControls,
+            showNoteNames = showNoteNames,
+            fallAnimationMs = fallAnimationMs,
+            audioError = audioError,
+            onRetryAudio = onRetryAudio
         )
     }
 }
@@ -339,13 +449,18 @@ private fun PracticeRuntime(
     keyboardWindow: PianoWindow,
     screenPadding: PaddingValues,
     onSettings: () -> Unit,
-    showDebugControls: Boolean
+    showDebugControls: Boolean,
+    showNoteNames: Boolean,
+    fallAnimationMs: Int,
+    audioError: AudioCaptureError?,
+    onRetryAudio: () -> Unit
 ) {
     val fallProgress = remember { Animatable(1f) }
     var animatedStepIndex by remember { mutableIntStateOf(-1) }
     val hapticFeedback = LocalHapticFeedback.current
     var previousSnapshot by remember { mutableStateOf(state.snapshot) }
-    var successMidi by remember { mutableStateOf<Int?>(null) }
+    var successMidis by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var successExpectedMidis by remember { mutableStateOf<List<Int>>(emptyList()) }
     val successAlpha = remember { Animatable(0f) }
     var successToken by remember { mutableIntStateOf(0) }
     var showSuccessLabel by remember { mutableStateOf(false) }
@@ -372,7 +487,7 @@ private fun PracticeRuntime(
                 fallProgress.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = FALL_ANIMATION_MS,
+                        durationMillis = fallAnimationMs.coerceAtLeast(0),
                         easing = LinearOutSlowInEasing
                     )
                 )
@@ -405,7 +520,12 @@ private fun PracticeRuntime(
                 oldSnapshot.stepIndex.coerceIn(state.notes.indices)
             }
             if (completedIndex in state.notes.indices) {
-                successMidi = state.notes[completedIndex].midi
+                val completedNote = state.notes[completedIndex]
+                successExpectedMidis = completedNote.expectedMidis
+                    .ifEmpty { listOf(completedNote.midi) }
+                    .distinct()
+                    .sorted()
+                successMidis = successExpectedMidis.toSet()
                 successToken++
                 hapticFeedback.performHapticFeedback(
                     androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove
@@ -422,7 +542,7 @@ private fun PracticeRuntime(
         showSuccessLabel = true
         launch {
             successAlpha.animateTo(0f, tween(durationMillis = 450))
-            successMidi = null
+            successMidis = emptySet()
         }
         delay(SUCCESS_LABEL_DURATION_MS)
         showSuccessLabel = false
@@ -438,9 +558,43 @@ private fun PracticeRuntime(
 
         if (newWrongAttempts > lastWrongAttempts) {
             lastWrongAttempts = newWrongAttempts
-            val heard = midiListToNoteNames(state.snapshot.heardMidis)
+            hapticFeedback.performHapticFeedback(
+                androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress
+            )
+            val heard = state.snapshot.heardMidis
+                .distinct()
+                .sorted()
+                .joinToString(", ") { midiToNoteName(it) }
                 .ifBlank { "an unknown note" }
-            wrongHint = "Heard $heard — expected ${state.expectedNoteName}"
+            val expectedHint = state.expectedMidis
+                .distinct()
+                .sorted()
+                .joinToString(", ") { midiToNoteName(it) }
+                .ifBlank { state.expectedNoteName }
+            val hintDetails = buildList {
+                if (state.missingMidis.isNotEmpty()) {
+                    add(
+                        "Missing " + state.missingMidis.distinct().sorted()
+                            .joinToString(", ") { midiToNoteName(it) }
+                    )
+                }
+                if (state.extraMidis.isNotEmpty()) {
+                    add(
+                        "Extra " + state.extraMidis.distinct().sorted()
+                            .joinToString(", ") { midiToNoteName(it) }
+                    )
+                }
+            }
+            wrongHint = buildString {
+                append("Heard ")
+                append(heard)
+                append(" \u2014 expected ")
+                append(expectedHint)
+                if (hintDetails.isNotEmpty()) {
+                    append("; ")
+                    append(hintDetails.joinToString("; "))
+                }
+            }
             delay(WRONG_HINT_DURATION_MS)
             wrongHint = null
         } else {
@@ -502,9 +656,11 @@ private fun PracticeRuntime(
                         state = state,
                         window = keyboardWindow,
                         fallProgress = fallProgress.value,
-                        successMidi = successMidi,
+                        successMidi = successMidis.maxOrNull(),
                         successAlpha = successAlpha.value,
                         compact = compact,
+                        showNoteNames = showNoteNames,
+                        successMidis = successMidis,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -528,9 +684,11 @@ private fun PracticeRuntime(
                     PianoKeyboard(
                         window = keyboardWindow,
                         expectedMidis = state.expectedMidis.toSet(),
-                        successMidi = successMidi,
+                        successMidi = successMidis.maxOrNull(),
                         successAlpha = successAlpha.value,
                         wrongFeedbackActive = wrongHint != null,
+                        showNoteNames = showNoteNames,
+                        successMidis = successMidis,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(keyboardHeight)
@@ -542,6 +700,7 @@ private fun PracticeRuntime(
                     wrongHint = wrongHint,
                     showNoDetectionHint = showNoDetectionHint,
                     showSuccessLabel = showSuccessLabel,
+                    successExpectedMidis = successExpectedMidis,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 6.dp, start = 12.dp, end = 12.dp)
@@ -579,6 +738,20 @@ private fun PracticeRuntime(
                 tablet = tablet
             )
         }
+
+        if (audioError != null) {
+            AudioErrorBanner(
+                error = audioError,
+                onRetry = onRetryAudio,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = if (tablet) 58.dp else 52.dp
+                    )
+            )
+        }
     }
 }
 
@@ -592,7 +765,7 @@ private fun PracticeTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (tablet) 52.dp else 48.dp)
+            .heightIn(min = if (tablet) 52.dp else 48.dp)
             .padding(horizontal = if (tablet) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -651,6 +824,72 @@ private fun PracticeTopBar(
 }
 
 @Composable
+private fun AudioErrorBanner(
+    error: AudioCaptureError,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val title = when (error) {
+        is AudioCaptureError.PermissionDenied -> "Microphone unavailable"
+        is AudioCaptureError.InitializationFailed -> "Couldn't start the microphone"
+        is AudioCaptureError.ReadFailed -> "Microphone stopped"
+        is AudioCaptureError.RouteChanged -> "Audio input changed"
+    }
+    val message = when (error) {
+        is AudioCaptureError.PermissionDenied -> error.message
+        is AudioCaptureError.InitializationFailed -> error.message
+        is AudioCaptureError.ReadFailed -> error.message
+        is AudioCaptureError.RouteChanged -> error.message
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 3.dp,
+        shadowElevation = 5.dp,
+        modifier = modifier
+            .widthIn(max = 560.dp)
+            .testTag("practice_audio_error")
+            .semantics {
+                liveRegion = LiveRegionMode.Assertive
+            }
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            TextButton(
+                onClick = onRetry,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                ),
+                modifier = Modifier.testTag("practice_audio_retry")
+            ) {
+                Text("Retry")
+            }
+        }
+    }
+}
+
+@Composable
 private fun PauseGlyph(modifier: Modifier = Modifier) {
     val color = LocalContentColor.current
     Canvas(modifier = modifier) {
@@ -699,62 +938,146 @@ private fun PracticeStatusStrip(
             .fillMaxWidth()
             .heightIn(min = if (tablet) 42.dp else 36.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = if (tablet) 16.dp else 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (tablet) 16.dp else 10.dp)
-        ) {
-            Text(
-                text = "Expected ${state.expectedNoteName}",
-                style = if (tablet) {
-                    MaterialTheme.typography.bodyMedium
-                } else {
-                    MaterialTheme.typography.bodySmall
-                },
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "First try ${state.firstTryAccuracyLabel}",
-                style = if (tablet) {
-                    MaterialTheme.typography.bodyMedium
-                } else {
-                    MaterialTheme.typography.bodySmall
-                },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-            if (state.repeatedNote) {
-                ReArmIndicator(compact = !tablet)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.semantics(mergeDescendants = true) {
-                    contentDescription = "Practice status: ${state.listeningLabel}"
-                    liveRegion = LiveRegionMode.Polite
-                }
+        if (state.expectedMidis.size > 1) {
+            // Chord labels get a second line so large text and triads do not crowd
+            // the accuracy/status controls off a phone-landscape screen.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = if (tablet) 16.dp else 10.dp,
+                        vertical = 4.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .background(statusColor, CircleShape)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Expected ${state.expectedChordLabel}",
+                        style = if (tablet) {
+                            MaterialTheme.typography.bodyMedium
+                        } else {
+                            MaterialTheme.typography.bodySmall
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("practice_expected_status")
+                    )
+                    Text(
+                        text = "${state.expectedMidis.size} notes",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("practice_expected_note_count")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (tablet) 16.dp else 10.dp
+                    )
+                ) {
+                    Text(
+                        text = "First try ${state.firstTryAccuracyLabel}",
+                        style = if (tablet) {
+                            MaterialTheme.typography.bodyMedium
+                        } else {
+                            MaterialTheme.typography.bodySmall
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    if (state.repeatedNote) {
+                        ReArmIndicator(compact = !tablet)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    PracticeStatusIndicator(
+                        state = state,
+                        statusColor = statusColor,
+                        tablet = tablet
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (tablet) 16.dp else 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (tablet) 16.dp else 10.dp)
+            ) {
                 Text(
-                    text = state.listeningLabel,
+                    text = "Expected ${state.expectedNoteName}",
                     style = if (tablet) {
                         MaterialTheme.typography.bodyMedium
                     } else {
                         MaterialTheme.typography.bodySmall
                     },
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("practice_expected_status")
+                )
+                Text(
+                    text = "First try ${state.firstTryAccuracyLabel}",
+                    style = if (tablet) {
+                        MaterialTheme.typography.bodyMedium
+                    } else {
+                        MaterialTheme.typography.bodySmall
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
+                )
+                if (state.repeatedNote) {
+                    ReArmIndicator(compact = !tablet)
+                }
+                PracticeStatusIndicator(
+                    state = state,
+                    statusColor = statusColor,
+                    tablet = tablet
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PracticeStatusIndicator(
+    state: PracticeUiState,
+    statusColor: Color,
+    tablet: Boolean
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Practice status: ${state.listeningLabel}"
+            liveRegion = LiveRegionMode.Polite
+        }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .background(statusColor, CircleShape)
+        )
+        Text(
+            text = state.listeningLabel,
+            style = if (tablet) {
+                MaterialTheme.typography.bodyMedium
+            } else {
+                MaterialTheme.typography.bodySmall
+            },
+            maxLines = 1
+        )
     }
 }
 
@@ -793,8 +1116,13 @@ private fun FeedbackOverlay(
     wrongHint: String?,
     showNoDetectionHint: Boolean,
     showSuccessLabel: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    successExpectedMidis: List<Int> = emptyList()
 ) {
+    val successSetLabel = successExpectedMidis
+        .distinct()
+        .sorted()
+        .joinToString(" + ") { midiToNoteName(it) }
     val message = when {
         wrongHint != null -> FeedbackMessage(
             text = wrongHint,
@@ -804,14 +1132,22 @@ private fun FeedbackOverlay(
             tag = "practice_feedback_wrong"
         )
         showSuccessLabel -> FeedbackMessage(
-            text = "Correct",
+            text = if (successExpectedMidis.size > 1) {
+                "Correct \u2014 $successSetLabel"
+            } else {
+                "Correct"
+            },
             icon = Icons.Filled.CheckCircle,
             containerColor = practiceSuccessContainerColor(),
             contentColor = practiceSuccessColor(),
             tag = "practice_feedback_success"
         )
         showNoDetectionHint -> FeedbackMessage(
-            text = "Play ${state.expectedNoteName}",
+            text = "Play " + if (state.expectedMidis.size > 1) {
+                state.expectedChordLabel
+            } else {
+                state.expectedNoteName
+            },
             icon = Icons.Filled.Info,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -944,7 +1280,9 @@ private fun PauseOverlay(
                 .widthIn(max = 650.dp)
         ) {
             Column(
-                modifier = Modifier.padding(if (tablet) 24.dp else 16.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(if (tablet) 24.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(if (tablet) 14.dp else 10.dp)
             ) {
                 Row(
@@ -976,7 +1314,11 @@ private fun PauseOverlay(
                             modifier = Modifier.testTag("practice_pause_title")
                         )
                         Text(
-                            text = "Waiting for ${state.expectedNoteName}",
+                            text = "Waiting for " + if (state.expectedMidis.size > 1) {
+                                state.expectedChordLabel
+                            } else {
+                                state.expectedNoteName
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1076,6 +1418,9 @@ private fun CompletionOverlay(
     onExit: () -> Unit,
     tablet: Boolean
 ) {
+    val hasChordSteps = remember(state.notes) {
+        state.notes.any { it.expectedMidis.size > 1 }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1098,7 +1443,9 @@ private fun CompletionOverlay(
                 .widthIn(max = 620.dp)
         ) {
             Column(
-                modifier = Modifier.padding(if (tablet) 24.dp else 16.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(if (tablet) 24.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(if (tablet) 16.dp else 10.dp)
             ) {
                 Row(
@@ -1140,6 +1487,17 @@ private fun CompletionOverlay(
                         label = "Wrong attempts",
                         value = state.wrongAttempts.toString(),
                         modifier = Modifier.weight(1f),
+                        tablet = tablet
+                    )
+                }
+
+                if (hasChordSteps) {
+                    SummaryMetric(
+                        label = "Chord-tone recall",
+                        value = state.chordToneRecallLabel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("practice_completion_chord_recall"),
                         tablet = tablet
                     )
                 }

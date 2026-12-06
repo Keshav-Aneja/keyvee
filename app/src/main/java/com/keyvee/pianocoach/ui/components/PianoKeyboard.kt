@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.keyvee.pianocoach.ui.practice.midiToNoteName
@@ -143,12 +144,17 @@ internal fun PianoKeyboard(
     successMidi: Int?,
     successAlpha: Float,
     wrongFeedbackActive: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showNoteNames: Boolean = true,
+    successMidis: Set<Int>? = null
 ) {
     val keyVisuals = remember(window) { window.keyVisuals() }
     val successColor = practiceSuccessColor()
     val wrongColor = practiceWarningColor()
     val expectedOutline = PracticeGold
+    val successMidisToDraw = successMidis
+        ?: successMidi?.let { setOf(it) }
+        ?: emptySet()
     val wrongPulse by rememberInfiniteTransition(label = "wrong-key-pulse")
         .animateFloat(
             initialValue = 0.35f,
@@ -238,7 +244,7 @@ internal fun PianoKeyboard(
                         style = Stroke(width = 2.dp.toPx())
                     )
                 }
-                if (visual.midi == successMidi && successAlpha > 0f) {
+                if (visual.midi in successMidisToDraw && successAlpha > 0f) {
                     drawRoundRect(
                         color = successColor.copy(alpha = successAlpha.coerceIn(0f, 1f)),
                         topLeft = topLeft,
@@ -296,7 +302,7 @@ internal fun PianoKeyboard(
                     append(" key")
                     if (visual.isBlack) append(", black key")
                     if (visual.midi in expectedMidis) append(", expected key")
-                    if (visual.midi == successMidi) append(", correct")
+                    if (visual.midi in successMidisToDraw) append(", correct")
                 }
                 Box(
                     modifier = Modifier
@@ -309,21 +315,27 @@ internal fun PianoKeyboard(
                         },
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    Text(
-                        text = midiToNoteName(visual.midi),
-                        color = when {
-                            visual.midi in expectedMidis || visual.midi == successMidi ->
-                                PracticeOnNote
-                            visual.isBlack -> Color.White.copy(alpha = 0.92f)
-                            else -> Color(0xFF3A2A75)
-                        },
-                        fontSize = if (visual.isBlack) 8.sp else 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.padding(
-                            bottom = if (visual.isBlack) 7.dp else 9.dp
+                    if (showNoteNames) {
+                        Text(
+                            text = midiToNoteName(visual.midi),
+                            color = when {
+                                visual.midi in expectedMidis ||
+                                    visual.midi in successMidisToDraw ->
+                                    PracticeOnNote
+                                visual.isBlack -> Color.White.copy(alpha = 0.92f)
+                                else -> Color(0xFF3A2A75)
+                            },
+                            fontSize = if (visual.isBlack) 8.sp else 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(
+                                    bottom = if (visual.isBlack) 7.dp else 9.dp
+                                )
+                                .testTag("practice_key_label_${visual.midi}")
                         )
-                    )
+                    }
                 }
             }
     }

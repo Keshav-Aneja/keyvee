@@ -7,7 +7,9 @@ enum class NoteDecision { CORRECT, WRONG, NONE }
 data class DetectionInput(
     val expectedMidis: List<Int>,
     val detectedMidis: List<Int> = emptyList(),
-    val decision: NoteDecision
+    val decision: NoteDecision,
+    val missingMidis: List<Int> = emptyList(),
+    val extraMidis: List<Int> = emptyList()
 )
 
 enum class PracticePhase {
@@ -32,7 +34,11 @@ data class PracticeSnapshot(
     val heardMidis: List<Int> = emptyList(),
     val firstTryCorrect: Int = 0,
     val wrongAttempts: Int = 0,
-    val completed: Boolean = false
+    val completed: Boolean = false,
+    val missingMidis: List<Int> = emptyList(),
+    val extraMidis: List<Int> = emptyList(),
+    val toneCorrect: Int = 0,
+    val toneTotal: Int = 0
 )
 
 interface PracticeEngine {
@@ -43,4 +49,11 @@ interface PracticeEngine {
     fun resume()
     fun restart()
     fun skip()
+
+    /**
+     * Applies a new falling-note duration to an already-created engine.
+     *
+     * Implementations that do not use timed falling animations may ignore this.
+     */
+    fun updateFallDuration(fallDurationMs: Long) = Unit
 }

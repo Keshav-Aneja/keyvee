@@ -1,5 +1,10 @@
 # Implementation Prompt — M1 Remainder, M3 Audio, M4 Lab
 
+> For the complete monophonic + polyphonic v1 implementation, M5 polish and
+> signed release APK, use
+> [IMPLEMENTATION_PROMPT_V1_COMPLETE.md](IMPLEMENTATION_PROMPT_V1_COMPLETE.md).
+> This file remains as the narrower M1/M3/M4 plan.
+
 ## How to use this prompt
 
 Paste this document into a coding-agent thread rooted at `E:\keyvee`.
@@ -82,6 +87,21 @@ phase.
   accessibility pass in this phase.
 - **If a real device/emulator is unavailable, still complete unit tests and
   report the missing device validation explicitly.**
+
+### Polyphonic scope
+
+- **Detector-level polyphony is already supported.** `DetectorEngine`,
+  `DetectionEvent`, `PracticeEngine` and `ChartNote.expectedMidis` can carry
+  expected note sets.
+- **Product-level polyphony is not part of M1–M4.** The current import path uses
+  `MonophonicMelodyExtractor` and keeps only the highest note per onset. The
+  falling lane uses `currentNote.midi` for the active bar; only the keyboard
+  highlights the full `expectedMidis` set.
+- M3 must not assume a single expected note: map `expectedMidis` sets through
+  the detector session.
+- M4 must log expected/detected sets and preserve extra/missing information.
+- Do not add chord chart extraction, multi-bar chord UI, chord hints or chord
+  grading in this phase unless the user explicitly expands the scope.
 
 ---
 

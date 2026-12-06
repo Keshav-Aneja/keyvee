@@ -315,6 +315,271 @@ class WaitModePracticeEngineTest {
         assertEquals(listOf(62, 65), engine.state.value.expectedMidis)
     }
 
+    @Test
+    fun `monophonic steps keep one tone per evaluated step`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60), listOf(64)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60))
+
+        assertEquals(1, engine.state.value.toneCorrect)
+        assertEquals(1, engine.state.value.toneTotal)
+        advancePast(ADVANCE_DELAY_MS)
+        advancePast(FALL_DURATION_MS)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 64))
+        advancePast(ADVANCE_DELAY_MS)
+
+        assertEquals(PracticePhase.COMPLETE, engine.state.value.phase)
+        assertEquals(2, engine.state.value.firstTryCorrect)
+        assertEquals(2, engine.state.value.toneCorrect)
+        assertEquals(2, engine.state.value.toneTotal)
+    }
+
+    @Test
+    fun `full triad on the first try records every tone`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 67, 60, 64))
+
+        val state = engine.state.value
+        assertEquals(1, state.firstTryCorrect)
+        assertEquals(3, state.toneCorrect)
+        assertEquals(3, state.toneTotal)
+        assertEquals(emptyList(), state.missingMidis)
+        assertEquals(emptyList(), state.extraMidis)
+    }
+
+    @Test
+    fun `partial chord reports missing and extra notes and counts only recognized tones`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.WRONG, 72, 64))
+
+        val state = engine.state.value
+        assertEquals(PracticePhase.WRONG, state.phase)
+        assertEquals(0, state.firstTryCorrect)
+        assertEquals(1, state.wrongAttempts)
+        assertEquals(1, state.toneCorrect)
+        assertEquals(3, state.toneTotal)
+        assertEquals(listOf(64, 72), state.heardMidis)
+        assertEquals(listOf(60, 67), state.missingMidis)
+        assertEquals(listOf(72), state.extraMidis)
+    }
+
+    @Test
+    fun `repeated partial attempts accumulate recognized tones without double counting`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.WRONG, 60, 64))
+        assertEquals(2, engine.state.value.toneCorrect)
+        assertEquals(3, engine.state.value.toneTotal)
+
+        engine.onDetection(detection(engine, NoteDecision.WRONG, 64, 72, 60))
+        assertEquals(2, engine.state.value.toneCorrect)
+        assertEquals(3, engine.state.value.toneTotal)
+        assertEquals(listOf(67), engine.state.value.missingMidis)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60, 64, 67))
+
+        assertEquals(3, engine.state.value.toneCorrect)
+        assertEquals(3, engine.state.value.toneTotal)
+        assertEquals(0, engine.state.value.firstTryCorrect)
+        assertEquals(2, engine.state.value.wrongAttempts)
+    }
+
+    @Test
+    fun `extras do not reject a correct chord and are reported`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60, 64, 67, 72, 72))
+
+        val state = engine.state.value
+        assertEquals(PracticePhase.LISTENING, state.phase)
+        assertEquals(1, state.firstTryCorrect)
+        assertEquals(3, state.toneCorrect)
+        assertEquals(3, state.toneTotal)
+        assertEquals(emptyList(), state.missingMidis)
+        assertEquals(listOf(72), state.extraMidis)
+
+        advancePast(ADVANCE_DELAY_MS)
+        assertEquals(PracticePhase.COMPLETE, engine.state.value.phase)
+    }
+
+    @Test
+    fun `none does not evaluate a chord`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67)),
+            scope = this
+        )
+        startListening(engine)
+        val before = engine.state.value
+
+        engine.onDetection(detection(engine, NoteDecision.NONE))
+
+        assertEquals(before, engine.state.value)
+        assertEquals(0, engine.state.value.toneCorrect)
+        assertEquals(0, engine.state.value.toneTotal)
+    }
+
+    @Test
+    fun `skip does not count an unevaluated step`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67), listOf(62)),
+            scope = this
+        )
+        engine.start()
+
+        engine.skip()
+        assertEquals(1, engine.state.value.stepIndex)
+        assertEquals(0, engine.state.value.toneCorrect)
+        assertEquals(0, engine.state.value.toneTotal)
+
+        engine.skip()
+        assertEquals(PracticePhase.COMPLETE, engine.state.value.phase)
+        assertEquals(0, engine.state.value.toneCorrect)
+        assertEquals(0, engine.state.value.toneTotal)
+    }
+
+    @Test
+    fun `skip retains tones recognized before the skip`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67), listOf(62)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.WRONG, 60))
+        engine.skip()
+
+        assertEquals(1, engine.state.value.stepIndex)
+        assertEquals(1, engine.state.value.toneCorrect)
+        assertEquals(3, engine.state.value.toneTotal)
+        assertEquals(emptyList(), engine.state.value.missingMidis)
+        assertEquals(emptyList(), engine.state.value.extraMidis)
+    }
+
+    @Test
+    fun `restart resets tone accounting and chord feedback`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67), listOf(62)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.WRONG, 60, 72))
+        assertEquals(1, engine.state.value.toneCorrect)
+        assertEquals(3, engine.state.value.toneTotal)
+        assertEquals(listOf(64, 67), engine.state.value.missingMidis)
+        assertEquals(listOf(72), engine.state.value.extraMidis)
+
+        engine.restart()
+
+        val state = engine.state.value
+        assertEquals(PracticePhase.FALLING, state.phase)
+        assertEquals(0, state.stepIndex)
+        assertEquals(0, state.toneCorrect)
+        assertEquals(0, state.toneTotal)
+        assertEquals(emptyList(), state.missingMidis)
+        assertEquals(emptyList(), state.extraMidis)
+        assertEquals(listOf(60, 64, 67), state.expectedMidis)
+    }
+
+    @Test
+    fun `repeated expected chords count on every step`() = runTest {
+        val chord = listOf(60, 64, 67)
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(chord, chord),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60, 64, 67))
+        advancePast(ADVANCE_DELAY_MS)
+        assertEquals(3, engine.state.value.toneCorrect)
+        assertEquals(3, engine.state.value.toneTotal)
+
+        advancePast(FALL_DURATION_MS)
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60, 64, 67))
+        advancePast(ADVANCE_DELAY_MS)
+
+        assertEquals(PracticePhase.COMPLETE, engine.state.value.phase)
+        assertEquals(2, engine.state.value.firstTryCorrect)
+        assertEquals(6, engine.state.value.toneCorrect)
+        assertEquals(6, engine.state.value.toneTotal)
+    }
+
+    @Test
+    fun `pause and resume preserve chord metrics and expected set`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60, 64, 67), listOf(62)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.WRONG, 60, 64))
+        engine.pause()
+
+        assertEquals(PracticePhase.PAUSED, engine.state.value.phase)
+        assertEquals(listOf(60, 64, 67), engine.state.value.expectedMidis)
+        assertEquals(2, engine.state.value.toneCorrect)
+        assertEquals(3, engine.state.value.toneTotal)
+
+        engine.resume()
+
+        assertEquals(PracticePhase.LISTENING, engine.state.value.phase)
+        assertEquals(listOf(60, 64, 67), engine.state.value.expectedMidis)
+        assertEquals(2, engine.state.value.toneCorrect)
+        assertEquals(3, engine.state.value.toneTotal)
+    }
+
+    @Test
+    fun `updating fall duration while falling restarts the current fall timer`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60), listOf(64)),
+            scope = this
+        )
+        engine.start()
+        advancePast(200)
+        assertEquals(PracticePhase.FALLING, engine.state.value.phase)
+
+        engine.updateFallDuration(100)
+
+        advancePast(99)
+        assertEquals(PracticePhase.FALLING, engine.state.value.phase)
+        advancePast(1)
+        assertEquals(PracticePhase.LISTENING, engine.state.value.phase)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60))
+        advancePast(ADVANCE_DELAY_MS)
+        assertEquals(1, engine.state.value.stepIndex)
+        assertEquals(PracticePhase.FALLING, engine.state.value.phase)
+
+        advancePast(99)
+        assertEquals(PracticePhase.FALLING, engine.state.value.phase)
+        advancePast(1)
+        assertEquals(PracticePhase.LISTENING, engine.state.value.phase)
+    }
+
     private fun TestScope.startListening(engine: WaitModePracticeEngine) {
         engine.start()
         advanceTimeBy(FALL_DURATION_MS)
@@ -345,7 +610,7 @@ class WaitModePracticeEngineTest {
         notes = expectedMidis.mapIndexed { index, midis ->
             ChartNote(
                 index = index,
-                midi = midis.first(),
+                midi = midis.max(),
                 expectedMidis = midis,
                 startMs = index * 500L,
                 durationMs = 400L,

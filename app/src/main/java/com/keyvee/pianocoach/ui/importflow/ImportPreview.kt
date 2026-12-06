@@ -6,37 +6,52 @@ import com.keyvee.pianocoach.data.MidiNoteNames
 import kotlin.math.ceil
 
 data class ImportPreview(
+    val stepCount: Int,
     val noteCount: Int,
+    val maxChordSize: Int,
     val minMidi: Int,
     val maxMidi: Int,
     val pitchRange: String,
-    val firstNoteNames: List<String>,
+    val firstStepLabels: List<String>,
     val estimatedDurationMs: Long,
     val estimatedLength: String
 )
 
 object ImportPreviewFormatter {
-    const val PREVIEW_NOTE_COUNT = 8
+    const val PREVIEW_STEP_COUNT = 8
 
     fun from(chart: Chart): ImportPreview {
         val notes = chart.notes
         require(notes.isNotEmpty()) { "A chart must contain notes" }
 
-        val minMidi = notes.minOf(ChartNote::midi)
-        val maxMidi = notes.maxOf(ChartNote::midi)
+        val minMidi = notes.minOf { it.expectedMidis.min() }
+        val maxMidi = notes.maxOf { it.expectedMidis.max() }
+        val noteCount = notes.sumOf { it.expectedMidis.size }
         val durationMs = estimatedDurationMs(notes)
 
         return ImportPreview(
-            noteCount = notes.size,
+            stepCount = notes.size,
+            noteCount = noteCount,
+            maxChordSize = notes.maxOf { it.expectedMidis.size },
             minMidi = minMidi,
             maxMidi = maxMidi,
             pitchRange = MidiNoteNames.rangeName(minMidi, maxMidi),
-            firstNoteNames = notes
-                .take(PREVIEW_NOTE_COUNT)
-                .map { MidiNoteNames.name(it.midi) },
+            firstStepLabels = notes
+                .take(PREVIEW_STEP_COUNT)
+                .map { stepLabel(it.expectedMidis) },
             estimatedDurationMs = durationMs,
             estimatedLength = formatDuration(durationMs)
         )
+    }
+
+    /** Compact label used by the preview, e.g. `C4` or `C4+E4+G4`. */
+    fun stepLabel(expectedMidis: List<Int>): String {
+        val sorted = expectedMidis.distinct().sorted()
+        return when (sorted.size) {
+            0 -> "\u2014"
+            1 -> MidiNoteNames.name(sorted.single())
+            else -> sorted.joinToString("+") { MidiNoteNames.name(it) }
+        }
     }
 
     fun formatDuration(durationMs: Long): String {

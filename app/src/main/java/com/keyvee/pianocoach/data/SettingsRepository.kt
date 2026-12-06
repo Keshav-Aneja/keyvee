@@ -32,7 +32,12 @@ class SettingsRepository(
     }
 
     suspend fun setFallSpeedMs(value: Int) {
-        dataStore.edit { it[FALL_SPEED_MS] = value }
+        dataStore.edit {
+            it[FALL_SPEED_MS] = value.coerceIn(
+                AppSettings.MIN_FALL_SPEED_MS,
+                AppSettings.MAX_FALL_SPEED_MS
+            )
+        }
     }
 
     suspend fun setShowNoteNames(value: Boolean) {
@@ -40,7 +45,12 @@ class SettingsRepository(
     }
 
     suspend fun setNoteThresholdDb(value: Float) {
-        dataStore.edit { it[NOTE_THRESHOLD_DB] = value }
+        dataStore.edit {
+            it[NOTE_THRESHOLD_DB] = value.coerceIn(
+                AppSettings.MIN_NOTE_THRESHOLD_DB,
+                AppSettings.MAX_NOTE_THRESHOLD_DB
+            )
+        }
     }
 
     suspend fun setLabModeEnabled(value: Boolean) {
@@ -60,10 +70,15 @@ class SettingsRepository(
     private fun toSettings(preferences: Preferences): AppSettings = AppSettings(
         inputGain = (preferences[INPUT_GAIN] ?: AppSettings.DEFAULT_INPUT_GAIN)
             .coerceIn(AppSettings.MIN_INPUT_GAIN, AppSettings.MAX_INPUT_GAIN),
-        fallSpeedMs = preferences[FALL_SPEED_MS] ?: AppSettings.DEFAULT_FALL_SPEED_MS,
+        fallSpeedMs = (preferences[FALL_SPEED_MS] ?: AppSettings.DEFAULT_FALL_SPEED_MS)
+            .coerceIn(AppSettings.MIN_FALL_SPEED_MS, AppSettings.MAX_FALL_SPEED_MS),
         showNoteNames = preferences[SHOW_NOTE_NAMES] ?: AppSettings.DEFAULT_SHOW_NOTE_NAMES,
-        noteThresholdDb = preferences[NOTE_THRESHOLD_DB]
-            ?: AppSettings.DEFAULT_NOTE_THRESHOLD_DB,
+        noteThresholdDb = (preferences[NOTE_THRESHOLD_DB]
+            ?: AppSettings.DEFAULT_NOTE_THRESHOLD_DB)
+            .coerceIn(
+                AppSettings.MIN_NOTE_THRESHOLD_DB,
+                AppSettings.MAX_NOTE_THRESHOLD_DB
+            ),
         labModeEnabled = preferences[LAB_MODE_ENABLED]
             ?: AppSettings.DEFAULT_LAB_MODE_ENABLED,
         lastSongId = preferences[LAST_SONG_ID]

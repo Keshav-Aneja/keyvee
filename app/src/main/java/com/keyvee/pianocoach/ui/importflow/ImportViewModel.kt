@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.keyvee.chart.Chart
+import com.keyvee.chart.ChartMode
 import com.keyvee.chart.MidiTrackInfo
 import com.keyvee.pianocoach.data.AppDataLayer
 import com.keyvee.pianocoach.data.ImportRepository
@@ -30,13 +31,18 @@ sealed interface ImportUiState {
     data class TrackPicker(
         val fileName: String,
         val tracks: List<MidiTrackInfo>,
-        val selectedTrackIndex: Int?,
+        val mode: ChartMode = ChartMode.MONOPHONIC,
+        val selectedTrackIndex: Int? = null,
+        val selectedTrackIndices: Set<Int> = emptySet(),
         val message: String? = null
     ) : ImportUiState
 
     data class Preview(
         val fileName: String,
-        val track: MidiTrackInfo,
+        val tracks: List<MidiTrackInfo>,
+        val mode: ChartMode,
+        val selectedTrackIndex: Int?,
+        val selectedTrackIndices: Set<Int>,
         val preview: ImportPreview,
         val warning: String? = null,
         val errorMessage: String? = null
@@ -57,7 +63,7 @@ class ImportViewModel(
 
     private var preparedImport: PreparedImport? = null
     private var previewChart: Chart? = null
-    private var selectedTrack: MidiTrackInfo? = null
+    private var selectedTracks: List<MidiTrackInfo> = emptyList()
     private var operation: Job? = null
 
     // Cache cleanup must outlive a cancelled ViewModel.
@@ -73,11 +79,13 @@ class ImportViewModel(
                 val prepared = importRepository.prepare(uri)
                 preparedImport = prepared
                 previewChart = null
-                selectedTrack = null
+                selectedTracks = emptyList()
                 _uiState.value = ImportUiState.TrackPicker(
                     fileName = prepared.displayName,
                     tracks = prepared.selectableTracks,
-                    selectedTrackIndex = prepared.defaultTrackIndex
+                    mode = ChartMode.MONOPHONIC,
+                    selectedTrackIndex = prepared.defaultTrackIndex,
+                    selectedTrackIndices = prepared.defaultPolyphonicTrackIndices.toSet()
                 )
             } catch (error: CancellationException) {
                 throw error
@@ -98,29 +106,82 @@ class ImportViewModel(
         )
     }
 
+    fun selectMode(mode: ChartMode) {
+        val picker = _uiState.value as? ImportUiState.TrackPicker ?: return
+        if (picker.mode == mode) return
+        _uiState.value = picker.copy(mode = mode, message = null)
+    }
+
+    fun togglePolyphonicTrack(trackIndex: Int) {
+        val picker = _uiState.value as? ImportUiState.TrackPicker ?: return
+        if (picker.mode != ChartMode.POLYPHONIC) return
+        if (picker.tracks.none { it.index == trackIndex }) return
+
+        val selected = picker.selectedTrackIndices.toMutableSet()
+        if (!selected.add(trackIndex)) {
+            selected.remove(trackIndex)
+        }
+        _uiState.value = picker.copy(
+            selectedTrackIndices = selected,
+            message = null
+        )
+    }
+
     fun buildPreview() {
         val prepared = preparedImport ?: return
         val picker = _uiState.value as? ImportUiState.TrackPicker ?: return
-        val trackIndex = picker.selectedTrackIndex ?: return
-        val track = picker.tracks.firstOrNull { it.index == trackIndex } ?: return
-        if (track.noteCount == 0) {
-            _uiState.value = picker.copy(
-                message = MidiImportError.NO_NOTES_MESSAGE
-            )
-            return
+
+        val tracksForPreview: List<MidiTrackInfo>
+        val build: suspend () -> Chart
+        when (picker.mode) {
+            ChartMode.MONOPHONIC -> {
+                val trackIndex = picker.selectedTrackIndex ?: return
+                val track = picker.tracks.firstOrNull { it.index == trackIndex } ?: return
+                if (track.noteCount == 0) {
+                    _uiState.value = picker.copy(
+                        message = MidiImportError.NO_NOTES_MESSAGE
+                    )
+                    return
+                }
+                tracksForPreview = listOf(track)
+                build = { importRepository.buildChart(prepared, trackIndex) }
+            }
+
+            ChartMode.POLYPHONIC -> {
+                val selected = picker.selectedTrackIndices.distinct().sorted()
+                if (selected.isEmpty()) {
+                    _uiState.value = picker.copy(
+                        message = MidiImportError.NO_NOTES_MESSAGE
+                    )
+                    return
+                }
+                tracksForPreview = picker.tracks.filter { it.index in selected }
+                build = {
+                    importRepository.buildChart(
+                        prepared = prepared,
+                        trackIndices = selected,
+                        mode = ChartMode.POLYPHONIC
+                    )
+                }
+            }
         }
 
         _uiState.value = ImportUiState.Loading("Building preview…")
         operation = viewModelScope.launch {
             try {
-                val chart = importRepository.buildChart(prepared, trackIndex)
+                val chart = build()
                 previewChart = chart
-                selectedTrack = track
+                selectedTracks = tracksForPreview
                 _uiState.value = ImportUiState.Preview(
                     fileName = prepared.displayName,
-                    track = track,
+                    tracks = tracksForPreview,
+                    mode = picker.mode,
+                    selectedTrackIndex = picker.selectedTrackIndex,
+                    selectedTrackIndices = picker.selectedTrackIndices,
                     preview = ImportPreviewFormatter.from(chart),
-                    warning = ImportWarnings.forNoteCount(chart.notes.size)
+                    warning = ImportWarnings.forNoteCount(
+                        chart.notes.sumOf { it.expectedMidis.size }
+                    )
                 )
             } catch (error: CancellationException) {
                 throw error
@@ -138,10 +199,12 @@ class ImportViewModel(
         _uiState.value = ImportUiState.TrackPicker(
             fileName = prepared.displayName,
             tracks = prepared.selectableTracks,
-            selectedTrackIndex = preview.track.index
+            mode = preview.mode,
+            selectedTrackIndex = preview.selectedTrackIndex,
+            selectedTrackIndices = preview.selectedTrackIndices
         )
         previewChart = null
-        selectedTrack = null
+        selectedTracks = emptyList()
     }
 
     fun save() {
@@ -152,10 +215,10 @@ class ImportViewModel(
         _uiState.value = ImportUiState.Saving(prepared.displayName)
         operation = viewModelScope.launch {
             try {
-                val saved = importRepository.save(prepared, chart, selectedTrack)
+                val saved = importRepository.save(prepared, chart, selectedTracks.firstOrNull())
                 preparedImport = null
                 previewChart = null
-                selectedTrack = null
+                selectedTracks = emptyList()
                 _uiState.value = ImportUiState.Saved(saved.songId)
             } catch (error: CancellationException) {
                 throw error
@@ -171,7 +234,7 @@ class ImportViewModel(
         operation?.cancel()
         discardPreparedAsync()
         previewChart = null
-        selectedTrack = null
+        selectedTracks = emptyList()
         _uiState.value = ImportUiState.Idle
     }
 
@@ -179,7 +242,7 @@ class ImportViewModel(
         operation?.cancel()
         discardPreparedAsync()
         previewChart = null
-        selectedTrack = null
+        selectedTracks = emptyList()
         _uiState.value = ImportUiState.Idle
     }
 

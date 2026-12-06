@@ -19,14 +19,17 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.keyvee.pianocoach.BuildConfig
+import com.keyvee.pianocoach.data.AppSettings
 import com.keyvee.pianocoach.di.AppContainer
 import com.keyvee.pianocoach.di.LocalAppContainer
 import com.keyvee.pianocoach.ui.importflow.ImportScreen
@@ -40,6 +43,10 @@ import com.keyvee.pianocoach.ui.settings.SettingsScreen
 @Composable
 fun AppNavHost(container: AppContainer) {
     val navController = rememberNavController()
+    val settings by container.settingsRepository.settings.collectAsStateWithLifecycle(
+        initialValue = AppSettings()
+    )
+    val labVisible = BuildConfig.DEBUG || settings.labModeEnabled
 
     CompositionLocalProvider(LocalAppContainer provides container) {
         NavHost(
@@ -61,7 +68,7 @@ fun AppNavHost(container: AppContainer) {
                                         contentDescription = "Settings"
                                     )
                                 }
-                                if (BuildConfig.DEBUG) {
+                                if (labVisible) {
                                     IconButton(
                                         onClick = { navController.navigate(Routes.LAB) }
                                     ) {
@@ -126,10 +133,8 @@ fun AppNavHost(container: AppContainer) {
                 SettingsScreen(onBack = { navController.popBackStack() })
             }
 
-            if (BuildConfig.DEBUG) {
-                composable(Routes.LAB) {
-                    LabScreen(onBack = { navController.popBackStack() })
-                }
+            composable(Routes.LAB) {
+                LabScreen(onBack = { navController.popBackStack() })
             }
         }
     }

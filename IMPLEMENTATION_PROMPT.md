@@ -1,5 +1,9 @@
 # Implementation Prompt — M0 Prerequisites + Parallel M1/M2
 
+> This prompt covers the initial M0/M1/M2 vertical slice. For the complete
+> monophonic + polyphonic v1, M5 polish and signed release APK, use
+> [IMPLEMENTATION_PROMPT_V1_COMPLETE.md](IMPLEMENTATION_PROMPT_V1_COMPLETE.md).
+
 ## How to use this prompt
 
 Paste this entire document into a coding-agent thread rooted at

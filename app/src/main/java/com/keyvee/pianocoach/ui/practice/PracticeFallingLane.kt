@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -37,16 +38,59 @@ import com.keyvee.chart.ChartNote
 import com.keyvee.pianocoach.ui.components.KeyVisual
 import com.keyvee.pianocoach.ui.components.PracticeOnNote
 import com.keyvee.pianocoach.ui.components.PianoWindow
-import com.keyvee.pianocoach.ui.components.keyVisualFor
+import com.keyvee.pianocoach.ui.components.keyVisuals
 import com.keyvee.pianocoach.ui.components.practiceNoteColor
 import com.keyvee.pianocoach.ui.components.practiceSuccessColor
 
 private data class LaneBar(
     val midi: Int,
-    val note: ChartNote,
-    val visual: KeyVisual,
-    val rank: Int
+    val visual: KeyVisual
 )
+
+private data class LaneRow(
+    val rank: Int,
+    val expectedMidis: List<Int>,
+    val bars: List<LaneBar>
+) {
+    val isActive: Boolean get() = rank == 0
+    val isChord: Boolean get() = expectedMidis.size > 1
+    val chordLabel: String
+        get() = expectedMidis.joinToString(" + ") { midiToNoteName(it) }
+}
+
+private fun ChartNote.laneExpectedMidis(): List<Int> =
+    expectedMidis.ifEmpty { listOf(midi) }.distinct().sorted()
+
+private fun nearText(rank: Int): String =
+    "$rank note${if (rank == 1) "" else "s"} ahead"
+
+private fun laneRowDescription(row: LaneRow, fallProgress: Float): String =
+    if (row.isChord) {
+        buildString {
+            append(if (row.isActive) "Active chord " else "Upcoming chord ")
+            append(row.chordLabel)
+            if (row.isActive) {
+                if (fallProgress < 1f) append(", falling")
+            } else {
+                append(", ")
+                append(nearText(row.rank))
+            }
+        }
+    } else {
+        val noteName = midiToNoteName(row.expectedMidis.first())
+        if (row.isActive) {
+            buildString {
+                append("Active note ")
+                append(noteName)
+                if (fallProgress < 1f) append(", falling")
+            }
+        } else {
+            "Upcoming note $noteName, ${nearText(row.rank)}"
+        }
+}
+
+private fun laneTag(row: LaneRow): String =
+    if (row.isActive) "practice_active_note" else "practice_upcoming_note_${row.rank}"
 
 @Composable
 internal fun PracticeFallingLane(
@@ -56,29 +100,55 @@ internal fun PracticeFallingLane(
     successMidi: Int?,
     successAlpha: Float,
     compact: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showNoteNames: Boolean = true,
+    successMidis: Set<Int>? = null
 ) {
     val activeNote = state.currentNote ?: return
-    val activeVisual = window.keyVisualFor(activeNote.midi)
-        ?: window.keyVisualFor(state.expectedMidis.firstOrNull() ?: activeNote.midi)
-        ?: return
+    val visualsByMidi = remember(window) {
+        window.keyVisuals().associateBy { it.midi }
+    }
+    val activeMidis = state.expectedMidis
+        .ifEmpty { activeNote.laneExpectedMidis() }
+        .distinct()
+        .sorted()
+    val activeBars = activeMidis.mapNotNull { midi ->
+        visualsByMidi[midi]?.let { LaneBar(midi, it) }
+    }
+    if (activeBars.isEmpty()) return
+    val activeRow = LaneRow(
+        rank = 0,
+        expectedMidis = activeMidis,
+        bars = activeBars
+    )
     val upcomingLimit = if (compact) 2 else 4
-    val upcoming = remember(state.currentChartIndex, state.notes, window, compact) {
+    val upcoming = remember(state.currentChartIndex, state.notes, visualsByMidi, compact) {
         state.notes
             .drop(state.currentChartIndex + 1)
             .take(upcomingLimit)
             .mapNotNull { note ->
-                window.keyVisualFor(note.midi)?.let { visual ->
-                    LaneBar(note.midi, note, visual, rank = 0)
+                val expected = note.laneExpectedMidis()
+                val bars = expected.mapNotNull { midi ->
+                    visualsByMidi[midi]?.let { LaneBar(midi, it) }
+                }
+                if (bars.isEmpty()) {
+                    null
+                } else {
+                    LaneRow(
+                        rank = 0,
+                        expectedMidis = expected,
+                        bars = bars
+                    )
                 }
             }
-            .mapIndexed { index, bar -> bar.copy(rank = index + 1) }
+            .mapIndexed { index, row -> row.copy(rank = index + 1) }
     }
-    val activeBar = LaneBar(activeNote.midi, activeNote, activeVisual, rank = 0)
-    val laneBars = listOf(activeBar) + upcoming
-    val slotCount = laneBars.size
+    val laneRows = listOf(activeRow) + upcoming
+    val slotCount = laneRows.size
     val successColor = practiceSuccessColor()
     val barShape = RoundedCornerShape(12.dp)
+    val successSet = successMidis ?: successMidi?.let { setOf(it) } ?: emptySet()
+    val successLabel = successSet.sorted().joinToString(" + ") { midiToNoteName(it) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -106,107 +176,123 @@ internal fun PracticeFallingLane(
         fun barLeft(visual: KeyVisual, widthFraction: Float): Dp =
             laneWidth * (visual.centerFraction - widthFraction / 2f)
 
-        laneBars.forEach { bar ->
-            val widthFraction = barWidthFraction(bar.visual)
-            val top = activeTop - slot * bar.rank
-            val isActive = bar.rank == 0
-            val barColor = practiceNoteColor(bar.rank)
-            val noteName = midiToNoteName(bar.midi)
-            val description = if (isActive) {
-                buildString {
-                    append("Active note ")
-                    append(noteName)
-                    if (fallProgress < 1f) append(", falling")
-                }
-            } else {
-                "Upcoming note $noteName, ${bar.rank} note${if (bar.rank == 1) "" else "s"} ahead"
-            }
-
+        laneRows.forEach { row ->
+            val rowTop = activeTop - slot * row.rank
+            val rowColor = practiceNoteColor(row.rank)
+            val description = laneRowDescription(row, fallProgress)
             Box(
                 modifier = Modifier
-                    .offset(x = barLeft(bar.visual, widthFraction), y = top)
-                    .width(laneWidth * widthFraction)
+                    .offset(y = rowTop)
+                    .fillMaxWidth()
                     .height(barHeight)
-                    .shadow(
-                        elevation = if (isActive) 5.dp else 3.dp,
-                        shape = barShape,
-                        clip = false,
-                        ambientColor = barColor,
-                        spotColor = barColor
-                    )
-                    .drawBehind {
-                        val halo = if (isActive) 5.dp.toPx() else 3.dp.toPx()
-                        drawRoundRect(
-                            color = barColor.copy(alpha = if (isActive) 0.10f else 0.05f),
-                            topLeft = Offset(-halo, -halo),
-                            size = Size(
-                                width = size.width + halo * 2f,
-                                height = size.height + halo * 2f
+            ) {
+                row.bars.forEach { bar ->
+                    val widthFraction = barWidthFraction(bar.visual)
+                    Box(
+                        modifier = Modifier
+                            .offset(x = barLeft(bar.visual, widthFraction))
+                            .width(laneWidth * widthFraction)
+                            .height(barHeight)
+                            .shadow(
+                                elevation = if (row.isActive) 5.dp else 3.dp,
+                                shape = barShape,
+                                clip = false,
+                                ambientColor = rowColor,
+                                spotColor = rowColor
+                            )
+                            .drawBehind {
+                                val halo = if (row.isActive) 5.dp.toPx() else 3.dp.toPx()
+                                drawRoundRect(
+                                    color = rowColor.copy(
+                                        alpha = if (row.isActive) 0.10f else 0.05f
+                                    ),
+                                    topLeft = Offset(-halo, -halo),
+                                    size = Size(
+                                        width = size.width + halo * 2f,
+                                        height = size.height + halo * 2f
+                                    ),
+                                    cornerRadius = CornerRadius(12.dp.toPx() + halo)
+                                )
+                            }
+                            .semantics { contentDescription = description }
+                            .testTag(laneTag(row))
+                            .clip(barShape)
+                            .background(rowColor)
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(
+                                    alpha = if (row.isActive) 0.55f else 0.28f
+                                ),
+                                shape = barShape
                             ),
-                            cornerRadius = CornerRadius(12.dp.toPx() + halo)
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (showNoteNames && laneWidth * widthFraction >= 28.dp) {
+                            Text(
+                                text = midiToNoteName(bar.midi),
+                                color = PracticeOnNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag(
+                                    "practice_lane_label_${bar.midi}"
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (successAlpha > 0f) {
+            successSet
+                .sorted()
+                .mapNotNull { visualsByMidi[it] }
+                .forEach { successVisual ->
+                    val widthFraction = barWidthFraction(successVisual)
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                x = barLeft(successVisual, widthFraction),
+                                y = baseTop
+                            )
+                            .width(laneWidth * widthFraction)
+                            .height(barHeight)
+                            .graphicsLayer { alpha = successAlpha.coerceIn(0f, 1f) }
+                            .shadow(
+                                elevation = 4.dp,
+                                shape = barShape,
+                                clip = false,
+                                ambientColor = successColor,
+                                spotColor = successColor
+                            )
+                            .semantics {
+                                contentDescription = if (successSet.size > 1) {
+                                    "Correct chord note " +
+                                        "${midiToNoteName(successVisual.midi)}, " +
+                                        "complete set $successLabel"
+                                } else {
+                                    "Correct, ${midiToNoteName(successVisual.midi)}"
+                                }
+                            }
+                            .testTag("practice_success_note_${successVisual.midi}")
+                            .clip(barShape)
+                            .background(successColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 0.5f
+                                    scaleY = 0.5f
+                                }
                         )
                     }
-                    .semantics { contentDescription = description }
-                    .testTag(if (isActive) "practice_active_note" else "practice_upcoming_note_${bar.rank}")
-                    .clip(barShape)
-                    .background(barColor)
-                    .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = if (isActive) 0.55f else 0.28f),
-                        shape = barShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (laneWidth * widthFraction >= 28.dp) {
-                    Text(
-                        text = noteName,
-                        color = PracticeOnNote,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip
-                    )
                 }
             }
-        }
-
-        val successVisual = successMidi?.let(window::keyVisualFor)
-        if (successVisual != null && successAlpha > 0f) {
-            val widthFraction = barWidthFraction(successVisual)
-            Box(
-                modifier = Modifier
-                    .offset(
-                        x = barLeft(successVisual, widthFraction),
-                        y = baseTop
-                    )
-                    .width(laneWidth * widthFraction)
-                    .height(barHeight)
-                    .graphicsLayer { alpha = successAlpha.coerceIn(0f, 1f) }
-                    .shadow(
-                        elevation = 4.dp,
-                        shape = barShape,
-                        clip = false,
-                        ambientColor = successColor,
-                        spotColor = successColor
-                    )
-                    .semantics {
-                        contentDescription = "Correct, ${midiToNoteName(successVisual.midi)}"
-                    }
-                    .clip(barShape)
-                    .background(successColor),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 0.5f
-                            scaleY = 0.5f
-                        }
-                )
-            }
-        }
     }
 }
