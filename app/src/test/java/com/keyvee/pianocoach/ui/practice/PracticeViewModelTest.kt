@@ -377,6 +377,57 @@ class PracticeViewModelTest {
     }
 
     @Test
+    fun `reviewing a prior note does not duplicate its first-try credit or session`() = runTest {
+        withTestMain {
+            val chart = testChart(60, 62)
+            val engine = WaitModePracticeEngine(
+                chart = chart,
+                config = PracticeConfig(fallDurationMs = 5, advanceDelayMs = 5),
+                scope = this
+            )
+            val sessions = mutableListOf<PracticeSessionEntity>()
+            val viewModel = PracticeViewModel(
+                chart = chart,
+                initialEngine = engine,
+                sessionWriter = { sessions += it },
+                nowMillis = { 8_000L }
+            )
+            settle()
+
+            viewModel.onCorrect()
+            runCurrent()
+            advanceTimeBy(20)
+            runCurrent()
+            assertEquals(1, viewModel.uiState.value.snapshot.stepIndex)
+            assertEquals(1, viewModel.uiState.value.snapshot.firstTryCorrect)
+
+            viewModel.beginScrub()
+            viewModel.updateScrubTarget(0)
+            viewModel.commitScrub()
+            runCurrent()
+            assertEquals(0, viewModel.uiState.value.snapshot.stepIndex)
+
+            viewModel.onCorrect()
+            runCurrent()
+            advanceTimeBy(20)
+            runCurrent()
+            assertEquals(1, viewModel.uiState.value.snapshot.stepIndex)
+            assertEquals(1, viewModel.uiState.value.snapshot.firstTryCorrect)
+
+            viewModel.onCorrect()
+            runCurrent()
+            advanceTimeBy(20)
+            runCurrent()
+
+            assertTrue(viewModel.uiState.value.completed)
+            assertEquals(2, viewModel.uiState.value.snapshot.firstTryCorrect)
+            assertEquals(1, sessions.size)
+            assertEquals(2, sessions.single().firstTryCorrect)
+            assertEquals(2, sessions.single().totalNotes)
+        }
+    }
+
+    @Test
     fun `updated fall speed applies to an already-open wait mode practice`() = runTest {
         withTestMain {
             val chart = testChart(60, 62)
@@ -588,6 +639,7 @@ class PracticeViewModelTest {
         override val state: StateFlow<PracticeSnapshot> = mutableState
         val detections = mutableListOf<DetectionInput>()
         var pauseCalls = 0
+        val seekCalls = mutableListOf<Int>()
 
         override fun start() = Unit
 
@@ -607,5 +659,16 @@ class PracticeViewModelTest {
         override fun restart() = Unit
 
         override fun skip() = Unit
+
+        override fun seekTo(stepIndex: Int) {
+            seekCalls += stepIndex
+            mutableState.value = mutableState.value.copy(
+                phase = PracticePhase.LISTENING,
+                stepIndex = stepIndex,
+                expectedMidis = listOf(
+                    mutableState.value.expectedMidis.firstOrNull() ?: 60
+                )
+            )
+        }
     }
 }

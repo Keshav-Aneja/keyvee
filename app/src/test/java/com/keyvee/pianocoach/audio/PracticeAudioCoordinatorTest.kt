@@ -766,6 +766,10 @@ class PracticeAudioCoordinatorTest {
 
         override fun skip() = Unit
 
+        override fun seekTo(stepIndex: Int) {
+            stepIndex
+        }
+
         fun updateSnapshot(snapshot: PracticeSnapshot) {
             mutableState.value = snapshot
         }

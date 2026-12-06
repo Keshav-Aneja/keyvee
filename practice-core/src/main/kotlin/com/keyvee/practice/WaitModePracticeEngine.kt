@@ -35,11 +35,8 @@ class WaitModePracticeEngine(
     private var transitionJob: Job? = null
     private var transitionGeneration = 0L
 
-    private var wrongOnCurrentStep = false
-    private var stepSolved = false
     private var advancePending = false
-    private var toneTotalCountedForStep = false
-    private val recognizedTonesForStep = mutableSetOf<Int>()
+    private val progressByStep = mutableMapOf<Int, StepProgress>()
 
     override fun start() = onScope {
         if (mutableState.value.phase != PracticePhase.IDLE) return@onScope
@@ -83,12 +80,14 @@ class WaitModePracticeEngine(
 
     override fun restart() = onScope {
         cancelTransition()
+        progressByStep.clear()
         beginFalling(
             stepIndex = 0,
             firstTryCorrect = 0,
             wrongAttempts = 0,
             toneCorrect = 0,
-            toneTotal = 0
+            toneTotal = 0,
+            furthestStepIndex = 0
         )
     }
 
@@ -111,11 +110,34 @@ class WaitModePracticeEngine(
                 heardMidis = emptyList(),
                 missingMidis = emptyList(),
                 extraMidis = emptyList(),
+                furthestStepIndex = maxOf(
+                    snapshot.furthestStepIndex,
+                    chart.notes.lastIndex
+                ),
                 completed = true
             )
         } else {
             beginFalling(stepIndex = snapshot.stepIndex + 1)
         }
+    }
+
+    override fun seekTo(stepIndex: Int) = onScope {
+        val snapshot = mutableState.value
+        val target = stepIndex.coerceIn(0, chart.notes.lastIndex)
+        cancelTransition()
+        advancePending = false
+
+        mutableState.value = PracticeSnapshot(
+            phase = PracticePhase.LISTENING,
+            stepIndex = target,
+            totalSteps = chart.notes.size,
+            expectedMidis = expectedMidisFor(target),
+            firstTryCorrect = snapshot.firstTryCorrect,
+            wrongAttempts = snapshot.wrongAttempts,
+            toneCorrect = snapshot.toneCorrect,
+            toneTotal = snapshot.toneTotal,
+            furthestStepIndex = maxOf(snapshot.furthestStepIndex, target)
+        )
     }
 
     override fun updateFallDuration(fallDurationMs: Long) = onScope {
@@ -147,22 +169,22 @@ class WaitModePracticeEngine(
         }
         if (advancePending) return
 
-        var updated = countToneTotalOnce(snapshot)
+        val progress = progressFor(snapshot.stepIndex)
+        var updated = countToneTotalOnce(snapshot, progress)
         val expected = normalizedMidis(snapshot.expectedMidis)
         val detected = normalizedMidis(input.detectedMidis)
         val extras = detected.filterNot { it in expected.toSet() }
-        if (!stepSolved) {
-            if (!wrongOnCurrentStep) {
-                updated = updated.copy(firstTryCorrect = updated.firstTryCorrect + 1)
-            }
-            val remainingTones = expected.filterNot { it in recognizedTonesForStep }
-            recognizedTonesForStep.addAll(expected)
+        if (!progress.firstTryAwarded && !progress.hadWrong) {
+            updated = updated.copy(firstTryCorrect = updated.firstTryCorrect + 1)
+            progress.firstTryAwarded = true
+        }
+        val remainingTones = expected.filterNot { it in progress.recognizedTones }
+        progress.recognizedTones.addAll(expected)
+        if (remainingTones.isNotEmpty()) {
             updated = updated.copy(
                 toneCorrect = updated.toneCorrect + remainingTones.size
             )
-            stepSolved = true
         }
-
         advancePending = true
         mutableState.value = updated.copy(
             phase = PracticePhase.LISTENING,
@@ -183,18 +205,19 @@ class WaitModePracticeEngine(
         }
         if (advancePending) return
 
+        val progress = progressFor(snapshot.stepIndex)
         val expected = normalizedMidis(snapshot.expectedMidis)
         val detected = normalizedMidis(input.detectedMidis)
         val newlyRecognized = detected
-            .filter { it in expected.toSet() && it !in recognizedTonesForStep }
-        recognizedTonesForStep.addAll(newlyRecognized)
+            .filter { it in expected.toSet() && it !in progress.recognizedTones }
+        progress.recognizedTones.addAll(newlyRecognized)
 
-        var updated = countToneTotalOnce(snapshot)
+        var updated = countToneTotalOnce(snapshot, progress)
         updated = updated.copy(
             toneCorrect = updated.toneCorrect + newlyRecognized.size
         )
 
-        wrongOnCurrentStep = true
+        progress.hadWrong = true
         mutableState.value = updated.copy(
             phase = PracticePhase.WRONG,
             heardMidis = detected,
@@ -225,6 +248,10 @@ class WaitModePracticeEngine(
                 heardMidis = emptyList(),
                 missingMidis = emptyList(),
                 extraMidis = emptyList(),
+                furthestStepIndex = maxOf(
+                    snapshot.furthestStepIndex,
+                    chart.notes.lastIndex
+                ),
                 completed = true
             )
         } else {
@@ -237,13 +264,13 @@ class WaitModePracticeEngine(
         firstTryCorrect: Int = mutableState.value.firstTryCorrect,
         wrongAttempts: Int = mutableState.value.wrongAttempts,
         toneCorrect: Int = mutableState.value.toneCorrect,
-        toneTotal: Int = mutableState.value.toneTotal
+        toneTotal: Int = mutableState.value.toneTotal,
+        furthestStepIndex: Int = maxOf(
+            mutableState.value.furthestStepIndex,
+            stepIndex
+        )
     ) {
-        wrongOnCurrentStep = false
-        stepSolved = false
         advancePending = false
-        toneTotalCountedForStep = false
-        recognizedTonesForStep.clear()
 
         mutableState.value = PracticeSnapshot(
             phase = PracticePhase.FALLING,
@@ -253,7 +280,8 @@ class WaitModePracticeEngine(
             firstTryCorrect = firstTryCorrect,
             wrongAttempts = wrongAttempts,
             toneCorrect = toneCorrect,
-            toneTotal = toneTotal
+            toneTotal = toneTotal,
+            furthestStepIndex = furthestStepIndex
         )
 
         scheduleTransition(fallDurationMs) {
@@ -291,13 +319,19 @@ class WaitModePracticeEngine(
         return normalizedMidis(note.expectedMidis.ifEmpty { listOf(note.midi) })
     }
 
-    private fun countToneTotalOnce(snapshot: PracticeSnapshot): PracticeSnapshot {
-        if (toneTotalCountedForStep) return snapshot
+    private fun countToneTotalOnce(
+        snapshot: PracticeSnapshot,
+        progress: StepProgress
+    ): PracticeSnapshot {
+        if (progress.toneTotalCounted) return snapshot
 
-        toneTotalCountedForStep = true
+        progress.toneTotalCounted = true
         val toneCount = normalizedMidis(snapshot.expectedMidis).size
         return snapshot.copy(toneTotal = snapshot.toneTotal + toneCount)
     }
+
+    private fun progressFor(stepIndex: Int): StepProgress =
+        progressByStep.getOrPut(stepIndex) { StepProgress() }
 
     private fun normalizedMidis(midis: List<Int>): List<Int> =
         midis.distinct().sorted()
@@ -315,6 +349,13 @@ class WaitModePracticeEngine(
                 block()
             }
         }
+    }
+
+    private class StepProgress {
+        var firstTryAwarded: Boolean = false
+        var hadWrong: Boolean = false
+        var toneTotalCounted: Boolean = false
+        val recognizedTones: MutableSet<Int> = mutableSetOf()
     }
 
     private companion object {

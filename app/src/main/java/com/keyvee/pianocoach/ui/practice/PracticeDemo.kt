@@ -74,11 +74,12 @@ internal class DemoPracticeEngine(
 
     private var firstTryCorrect = 0
     private var wrongAttempts = 0
-    private var wrongAttemptsForStep = 0
     private var timerJob: Job? = null
     private var advanceJob: Job? = null
     private var isAdvancing = false
     private var pausedDuringAdvance = false
+    private val awardedFirstTrySteps = mutableSetOf<Int>()
+    private val wrongSteps = mutableSetOf<Int>()
 
     override fun start() {
         if (_state.value.phase != PracticePhase.IDLE) return
@@ -144,6 +145,8 @@ internal class DemoPracticeEngine(
         cancelPendingWork()
         firstTryCorrect = 0
         wrongAttempts = 0
+        awardedFirstTrySteps.clear()
+        wrongSteps.clear()
         beginStep(0)
     }
 
@@ -159,9 +162,27 @@ internal class DemoPracticeEngine(
         }
     }
 
+    override fun seekTo(stepIndex: Int) {
+        val target = stepIndex.coerceIn(0, chart.notes.lastIndex)
+        cancelPendingWork()
+        val current = _state.value
+        _state.value = PracticeSnapshot(
+            phase = PracticePhase.LISTENING,
+            stepIndex = target,
+            totalSteps = chart.notes.size,
+            expectedMidis = chart.notes[target].expectedMidis,
+            firstTryCorrect = firstTryCorrect,
+            wrongAttempts = wrongAttempts,
+            furthestStepIndex = maxOf(current.furthestStepIndex, target)
+        )
+    }
+
     private fun acceptCorrect(current: PracticeSnapshot, input: DetectionInput) {
-        if (wrongAttemptsForStep == 0) {
+        if (current.stepIndex !in awardedFirstTrySteps &&
+            current.stepIndex !in wrongSteps
+        ) {
             firstTryCorrect++
+            awardedFirstTrySteps += current.stepIndex
         }
         isAdvancing = true
         timerJob?.cancel()
@@ -174,7 +195,7 @@ internal class DemoPracticeEngine(
 
     private fun acceptWrong(current: PracticeSnapshot, input: DetectionInput) {
         wrongAttempts++
-        wrongAttemptsForStep++
+        wrongSteps += current.stepIndex
         _state.value = current.copy(
             phase = PracticePhase.WRONG,
             heardMidis = input.detectedMidis,
@@ -221,7 +242,6 @@ internal class DemoPracticeEngine(
 
         timerJob?.cancel()
         advanceJob?.cancel()
-        wrongAttemptsForStep = 0
         isAdvancing = false
         pausedDuringAdvance = false
         val note = chart.notes[index]
@@ -231,7 +251,8 @@ internal class DemoPracticeEngine(
             totalSteps = chart.notes.size,
             expectedMidis = note.expectedMidis,
             firstTryCorrect = firstTryCorrect,
-            wrongAttempts = wrongAttempts
+            wrongAttempts = wrongAttempts,
+            furthestStepIndex = maxOf(_state.value.furthestStepIndex, index)
         )
 
         timerJob = scope.launch {
@@ -254,6 +275,7 @@ internal class DemoPracticeEngine(
             expectedMidis = emptyList(),
             firstTryCorrect = firstTryCorrect,
             wrongAttempts = wrongAttempts,
+            furthestStepIndex = chart.notes.lastIndex,
             completed = true
         )
     }

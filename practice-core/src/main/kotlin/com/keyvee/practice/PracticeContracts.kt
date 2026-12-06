@@ -38,7 +38,12 @@ data class PracticeSnapshot(
     val missingMidis: List<Int> = emptyList(),
     val extraMidis: List<Int> = emptyList(),
     val toneCorrect: Int = 0,
-    val toneTotal: Int = 0
+    val toneTotal: Int = 0,
+    /**
+     * Highest chart step reached in this run. Unlike [stepIndex], this does not
+     * move backward when the learner scrubs to review earlier notes.
+     */
+    val furthestStepIndex: Int = 0
 )
 
 interface PracticeEngine {
@@ -49,6 +54,7 @@ interface PracticeEngine {
     fun resume()
     fun restart()
     fun skip()
+    fun seekTo(stepIndex: Int)
 
     /**
      * Applies a new falling-note duration to an already-created engine.

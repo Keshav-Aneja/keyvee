@@ -291,6 +291,112 @@ class WaitModePracticeEngineTest {
     }
 
     @Test
+    fun `seek cancels a pending advance and does not double-count the revisited step`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60), listOf(64), listOf(67)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60))
+        assertEquals(1, engine.state.value.firstTryCorrect)
+
+        engine.seekTo(0)
+        assertEquals(PracticePhase.LISTENING, engine.state.value.phase)
+        assertEquals(0, engine.state.value.stepIndex)
+        assertEquals(1, engine.state.value.firstTryCorrect)
+        assertEquals(1, engine.state.value.toneCorrect)
+
+        advancePast(ADVANCE_DELAY_MS + 1)
+        assertEquals(0, engine.state.value.stepIndex)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60))
+        assertEquals(1, engine.state.value.firstTryCorrect)
+        assertEquals(1, engine.state.value.toneCorrect)
+    }
+
+    @Test
+    fun `seek from completion resumes the selected step without resetting attempts`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60), listOf(64), listOf(67)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60))
+        advancePast(ADVANCE_DELAY_MS)
+        advancePast(FALL_DURATION_MS)
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 64))
+        advancePast(ADVANCE_DELAY_MS)
+        advancePast(FALL_DURATION_MS)
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 67))
+        advancePast(ADVANCE_DELAY_MS)
+        assertTrue(engine.state.value.completed)
+        assertEquals(3, engine.state.value.firstTryCorrect)
+
+        engine.seekTo(1)
+
+        val state = engine.state.value
+        assertEquals(PracticePhase.LISTENING, state.phase)
+        assertEquals(1, state.stepIndex)
+        assertEquals(listOf(64), state.expectedMidis)
+        assertEquals(3, state.firstTryCorrect)
+        assertEquals(3, state.toneCorrect)
+        assertEquals(3, state.toneTotal)
+        assertEquals(2, state.furthestStepIndex)
+        assertFalse(state.completed)
+    }
+
+    @Test
+    fun `revisiting a completed chart does not double-count first-try or tones`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60), listOf(64)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60))
+        advancePast(ADVANCE_DELAY_MS)
+        advancePast(FALL_DURATION_MS)
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 64))
+        advancePast(ADVANCE_DELAY_MS)
+        assertEquals(2, engine.state.value.firstTryCorrect)
+        assertEquals(2, engine.state.value.toneCorrect)
+        assertEquals(2, engine.state.value.toneTotal)
+
+        engine.seekTo(0)
+        engine.onDetection(detection(engine, NoteDecision.CORRECT, 60))
+
+        assertEquals(2, engine.state.value.firstTryCorrect)
+        assertEquals(2, engine.state.value.toneCorrect)
+        assertEquals(2, engine.state.value.toneTotal)
+        advancePast(ADVANCE_DELAY_MS)
+        assertEquals(1, engine.state.value.stepIndex)
+    }
+
+    @Test
+    fun `seek clamps to chart bounds and keeps furthest progress`() = runTest {
+        val engine = WaitModePracticeEngine(
+            chart = chartOf(listOf(60), listOf(64), listOf(67)),
+            scope = this
+        )
+        startListening(engine)
+
+        engine.seekTo(-10)
+        assertEquals(0, engine.state.value.stepIndex)
+
+        engine.seekTo(999)
+        assertEquals(2, engine.state.value.stepIndex)
+        assertEquals(listOf(67), engine.state.value.expectedMidis)
+        assertEquals(2, engine.state.value.furthestStepIndex)
+        assertEquals(PracticePhase.LISTENING, engine.state.value.phase)
+
+        engine.seekTo(0)
+        assertEquals(0, engine.state.value.stepIndex)
+        assertEquals(2, engine.state.value.furthestStepIndex)
+    }
+
+    @Test
     fun `multi-note expected sets are preserved between steps`() = runTest {
         val engine = WaitModePracticeEngine(
             chart = chartOf(

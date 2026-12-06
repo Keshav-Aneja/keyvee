@@ -87,6 +87,7 @@ import com.keyvee.pianocoach.audio.AudioRecordFactory
 import com.keyvee.pianocoach.audio.DetectorSessionFactory
 import com.keyvee.pianocoach.data.AppDataLayer
 import com.keyvee.pianocoach.data.AppSettings
+import com.keyvee.pianocoach.data.BuiltInSongCatalog
 import com.keyvee.pianocoach.di.LocalAppContainer
 import com.keyvee.pianocoach.ui.components.PianoKeyboard
 import com.keyvee.pianocoach.ui.components.PianoLayout
@@ -117,7 +118,11 @@ internal data class PracticeActions(
     val onResume: () -> Unit = {},
     val onRestart: () -> Unit = {},
     val onSkip: () -> Unit = {},
-    val onQuit: () -> Unit = {}
+    val onQuit: () -> Unit = {},
+    val onScrubStart: () -> Unit = {},
+    val onScrubTargetChange: (Int) -> Unit = {},
+    val onScrubCommit: () -> Unit = {},
+    val onScrubCancel: () -> Unit = {}
 )
 
 private data class FeedbackMessage(
@@ -165,7 +170,8 @@ fun PracticeScreen(
             if (songId.isBlank() || songId == DemoPracticeChart.DEFAULT_SONG_ID) {
                 DemoPracticeChart.create(songId)
             } else {
-                dataLayer.songRepository.getChart(songId)
+                BuiltInSongCatalog.chart(songId)
+                    ?: dataLayer.songRepository.getChart(songId)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -294,6 +300,7 @@ internal fun PracticeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val audioError by viewModel.audioError.collectAsStateWithLifecycle()
+    val scrubState by viewModel.scrubState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -304,7 +311,7 @@ internal fun PracticeScreen(
 
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP,
-                Lifecycle.Event.ON_DESTROY -> viewModel.stopAudio()
+                Lifecycle.Event.ON_DESTROY -> viewModel.onHostBackgrounded()
 
                 else -> Unit
             }
@@ -312,7 +319,7 @@ internal fun PracticeScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.stopAudio()
+            viewModel.onHostBackgrounded()
         }
     }
 
@@ -326,14 +333,19 @@ internal fun PracticeScreen(
             onResume = viewModel::resume,
             onRestart = viewModel::restart,
             onSkip = viewModel::skip,
-            onQuit = { viewModel.quit(onExit) }
+            onQuit = { viewModel.quit(onExit) },
+            onScrubStart = viewModel::beginScrub,
+            onScrubTargetChange = viewModel::updateScrubTarget,
+            onScrubCommit = viewModel::commitScrub,
+            onScrubCancel = viewModel::cancelScrub
         ),
         onSettings = onSettings,
         showDebugControls = BuildConfig.DEBUG,
         showNoteNames = showNoteNames,
         fallAnimationMs = viewModel.fallDurationMs.toInt(),
         audioError = audioError,
-        onRetryAudio = viewModel::retryAudio
+        onRetryAudio = viewModel::retryAudio,
+        scrubState = scrubState
     )
 }
 
@@ -346,7 +358,8 @@ internal fun PracticeScreenContent(
     showNoteNames: Boolean = true,
     fallAnimationMs: Int = DEFAULT_FALL_ANIMATION_MS,
     audioError: AudioCaptureError? = null,
-    onRetryAudio: () -> Unit = {}
+    onRetryAudio: () -> Unit = {},
+    scrubState: PracticeScrubUiState = PracticeScrubUiState()
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -376,19 +389,26 @@ internal fun PracticeScreenContent(
         }
         val chartMinMidi = chartExpectedMidis.minOrNull() ?: 48
         val chartMaxMidi = chartExpectedMidis.maxOrNull() ?: 84
-        val currentExpectedMidis = state.expectedMidis
-            .ifEmpty {
-                state.currentNote
-                    ?.let { note -> note.expectedMidis.ifEmpty { listOf(note.midi) } }
-                    .orEmpty()
-            }
+        val scrubNote = scrubState
+            .takeIf { it.active }
+            ?.let { scrub -> state.notes.getOrNull(scrub.targetIndex) }
+        val displayNote = scrubNote ?: state.currentNote
+        val currentExpectedMidis = (
+            scrubNote
+                ?.let { note -> note.expectedMidis.ifEmpty { listOf(note.midi) } }
+                ?: state.expectedMidis.ifEmpty {
+                    state.currentNote
+                        ?.let { note -> note.expectedMidis.ifEmpty { listOf(note.midi) } }
+                        .orEmpty()
+                }
+            )
             .distinct()
             .sorted()
         // A chord stays centered as a set; mono charts keep the historic highest-note anchor.
         val activeMidi = if (currentExpectedMidis.size > 1) {
             currentExpectedMidis[(currentExpectedMidis.size - 1) / 2]
         } else {
-            state.currentNote?.midi
+            displayNote?.midi
                 ?: currentExpectedMidis.firstOrNull()
                 ?: chartMinMidi
         }
@@ -434,7 +454,9 @@ internal fun PracticeScreenContent(
             showNoteNames = showNoteNames,
             fallAnimationMs = fallAnimationMs,
             audioError = audioError,
-            onRetryAudio = onRetryAudio
+            onRetryAudio = onRetryAudio,
+            scrubState = scrubState,
+            displayExpectedMidis = currentExpectedMidis
         )
     }
 }
@@ -453,7 +475,9 @@ private fun PracticeRuntime(
     showNoteNames: Boolean,
     fallAnimationMs: Int,
     audioError: AudioCaptureError?,
-    onRetryAudio: () -> Unit
+    onRetryAudio: () -> Unit,
+    scrubState: PracticeScrubUiState,
+    displayExpectedMidis: List<Int>
 ) {
     val fallProgress = remember { Animatable(1f) }
     var animatedStepIndex by remember { mutableIntStateOf(-1) }
@@ -626,7 +650,8 @@ private fun PracticeRuntime(
             .fillMaxSize()
             .padding(screenPadding)
     ) {
-        val overlayVisible = state.paused || state.completed
+        val overlayVisible = (state.paused && !scrubState.active) ||
+            (state.completed && !scrubState.active)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -642,7 +667,14 @@ private fun PracticeRuntime(
                 state = state,
                 tablet = tablet,
                 onClose = actions.onQuit,
-                onPause = actions.onPause
+                onPause = actions.onPause,
+                progressLabel = if (scrubState.active) {
+                    val target = (scrubState.targetIndex + 1)
+                        .coerceIn(1, state.totalSteps.coerceAtLeast(1))
+                    "Note $target / ${state.totalSteps}"
+                } else {
+                    state.progressLabel
+                }
             )
 
             Box(
@@ -652,15 +684,20 @@ private fun PracticeRuntime(
                     .padding(top = if (tablet) 6.dp else 2.dp, bottom = 4.dp)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    PracticeFallingLane(
+                    PracticeLaneScrubHost(
                         state = state,
+                        scrubState = scrubState,
                         window = keyboardWindow,
                         fallProgress = fallProgress.value,
                         successMidi = successMidis.maxOrNull(),
+                        successMidis = successMidis,
                         successAlpha = successAlpha.value,
                         compact = compact,
                         showNoteNames = showNoteNames,
-                        successMidis = successMidis,
+                        onScrubStart = actions.onScrubStart,
+                        onScrubTargetChange = actions.onScrubTargetChange,
+                        onScrubCommit = actions.onScrubCommit,
+                        onScrubCancel = actions.onScrubCancel,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -683,33 +720,41 @@ private fun PracticeRuntime(
                     Spacer(Modifier.height(if (tablet) 7.dp else 5.dp))
                     PianoKeyboard(
                         window = keyboardWindow,
-                        expectedMidis = state.expectedMidis.toSet(),
-                        successMidi = successMidis.maxOrNull(),
-                        successAlpha = successAlpha.value,
-                        wrongFeedbackActive = wrongHint != null,
+                        expectedMidis = displayExpectedMidis.toSet(),
+                        successMidi = if (scrubState.active) null else successMidis.maxOrNull(),
+                        successAlpha = if (scrubState.active) 0f else successAlpha.value,
+                        wrongFeedbackActive = !scrubState.active && wrongHint != null,
                         showNoteNames = showNoteNames,
-                        successMidis = successMidis,
+                        successMidis = if (scrubState.active) emptySet() else successMidis,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(keyboardHeight)
                     )
                 }
 
-                FeedbackOverlay(
-                    state = state,
-                    wrongHint = wrongHint,
-                    showNoDetectionHint = showNoDetectionHint,
-                    showSuccessLabel = showSuccessLabel,
-                    successExpectedMidis = successExpectedMidis,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 6.dp, start = 12.dp, end = 12.dp)
-                )
+                if (!scrubState.active) {
+                    FeedbackOverlay(
+                        state = state,
+                        wrongHint = wrongHint,
+                        showNoDetectionHint = showNoDetectionHint,
+                        showSuccessLabel = showSuccessLabel,
+                        successExpectedMidis = successExpectedMidis,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp, start = 12.dp, end = 12.dp)
+                    )
+                }
             }
 
             PracticeStatusStrip(
                 state = state,
-                tablet = tablet
+                tablet = tablet,
+                expectedLabelOverride = if (scrubState.active) {
+                    midiListToNoteNames(displayExpectedMidis).ifBlank { "\u2014" }
+                } else {
+                    null
+                },
+                statusLabelOverride = if (scrubState.active) "Reviewing" else null
             )
 
             if (showDebugControls) {
@@ -721,7 +766,7 @@ private fun PracticeRuntime(
             }
         }
 
-        if (state.paused) {
+        if (state.paused && !scrubState.active) {
             PauseOverlay(
                 state = state,
                 actions = actions,
@@ -730,7 +775,7 @@ private fun PracticeRuntime(
             )
         }
 
-        if (state.completed) {
+        if (state.completed && !scrubState.active) {
             CompletionOverlay(
                 state = state,
                 onReplay = actions.onRestart,
@@ -760,7 +805,8 @@ private fun PracticeTopBar(
     state: PracticeUiState,
     tablet: Boolean,
     onClose: () -> Unit,
-    onPause: () -> Unit
+    onPause: () -> Unit,
+    progressLabel: String
 ) {
     Row(
         modifier = Modifier
@@ -800,7 +846,7 @@ private fun PracticeTopBar(
         }
         Spacer(Modifier.width(if (tablet) 16.dp else 8.dp))
         Text(
-            text = state.progressLabel,
+            text = progressLabel,
             style = if (tablet) {
                 MaterialTheme.typography.titleSmall
             } else {
@@ -920,9 +966,14 @@ private fun PauseGlyph(modifier: Modifier = Modifier) {
 @Composable
 private fun PracticeStatusStrip(
     state: PracticeUiState,
-    tablet: Boolean
+    tablet: Boolean,
+    expectedLabelOverride: String? = null,
+    statusLabelOverride: String? = null
 ) {
-    val statusColor = when (state.phase) {
+    val statusLabel = statusLabelOverride ?: state.listeningLabel
+    val statusColor = if (statusLabelOverride != null) {
+        MaterialTheme.colorScheme.primary
+    } else when (state.phase) {
         com.keyvee.practice.PracticePhase.LISTENING,
         com.keyvee.practice.PracticePhase.WRONG -> practiceSuccessColor()
         com.keyvee.practice.PracticePhase.FALLING -> MaterialTheme.colorScheme.primary
@@ -1001,6 +1052,7 @@ private fun PracticeStatusStrip(
                     PracticeStatusIndicator(
                         state = state,
                         statusColor = statusColor,
+                        statusLabel = statusLabel,
                         tablet = tablet
                     )
                 }
@@ -1014,7 +1066,7 @@ private fun PracticeStatusStrip(
                 horizontalArrangement = Arrangement.spacedBy(if (tablet) 16.dp else 10.dp)
             ) {
                 Text(
-                    text = "Expected ${state.expectedNoteName}",
+                    text = "Expected ${expectedLabelOverride ?: state.expectedNoteName}",
                     style = if (tablet) {
                         MaterialTheme.typography.bodyMedium
                     } else {
@@ -1043,6 +1095,7 @@ private fun PracticeStatusStrip(
                 PracticeStatusIndicator(
                     state = state,
                     statusColor = statusColor,
+                    statusLabel = statusLabel,
                     tablet = tablet
                 )
             }
@@ -1054,13 +1107,14 @@ private fun PracticeStatusStrip(
 private fun PracticeStatusIndicator(
     state: PracticeUiState,
     statusColor: Color,
+    statusLabel: String,
     tablet: Boolean
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.semantics(mergeDescendants = true) {
-            contentDescription = "Practice status: ${state.listeningLabel}"
+            contentDescription = "Practice status: $statusLabel"
             liveRegion = LiveRegionMode.Polite
         }
     ) {
@@ -1070,7 +1124,7 @@ private fun PracticeStatusIndicator(
                 .background(statusColor, CircleShape)
         )
         Text(
-            text = state.listeningLabel,
+            text = statusLabel,
             style = if (tablet) {
                 MaterialTheme.typography.bodyMedium
             } else {

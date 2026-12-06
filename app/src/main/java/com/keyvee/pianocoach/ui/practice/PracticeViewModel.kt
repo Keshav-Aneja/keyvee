@@ -72,6 +72,12 @@ internal data class PracticeUiState(
         }
 }
 
+internal data class PracticeScrubUiState(
+    val active: Boolean = false,
+    val targetIndex: Int = 0,
+    val originIndex: Int = 0
+)
+
 internal fun buildPracticeUiState(
     chart: Chart,
     snapshot: PracticeSnapshot
@@ -92,7 +98,7 @@ internal fun buildPracticeUiState(
     val completedSteps = if (completed) {
         totalSteps
     } else {
-        snapshot.stepIndex.coerceIn(0, totalSteps)
+        snapshot.furthestStepIndex.coerceIn(0, totalSteps)
     }
     val accuracy = if (completedSteps == 0) {
         null
@@ -172,9 +178,13 @@ internal class PracticeViewModel(
     private var activeSessionId = UUID.randomUUID().toString()
     private var activeSessionStartedAt = nowMillis()
     private var recordedSessionId: String? = null
+    private var pausedBeforeScrub = false
 
     private val mutableAudioError = MutableStateFlow<AudioCaptureError?>(null)
     val audioError: StateFlow<AudioCaptureError?> = mutableAudioError.asStateFlow()
+
+    private val mutableScrubState = MutableStateFlow(PracticeScrubUiState())
+    val scrubState: StateFlow<PracticeScrubUiState> = mutableScrubState.asStateFlow()
 
     @Volatile
     private var audioCapture: AudioCapture? = null
@@ -238,6 +248,7 @@ internal class PracticeViewModel(
     }
 
     fun pause() {
+        deactivateScrub()
         engine.pause()
         stopAudio()
     }
@@ -247,7 +258,66 @@ internal class PracticeViewModel(
         startAudio()
     }
 
+    /**
+     * Freezes practice and microphone input while the learner scrolls through
+     * the chart. Releasing or tapping "Practice here" seeks to the target.
+     */
+    fun beginScrub() {
+        if (mutableScrubState.value.active) return
+        val snapshot = engine.state.value
+        if (
+            snapshot.phase == PracticePhase.IDLE ||
+            snapshot.phase == PracticePhase.COMPLETE ||
+            chart.notes.isEmpty()
+        ) {
+            return
+        }
+
+        val origin = snapshot.stepIndex.coerceIn(0, chart.notes.lastIndex)
+        pausedBeforeScrub = snapshot.phase == PracticePhase.PAUSED
+        mutableScrubState.value = PracticeScrubUiState(
+            active = true,
+            targetIndex = origin,
+            originIndex = origin
+        )
+        stopAudio()
+        if (!pausedBeforeScrub) {
+            engine.pause()
+        }
+    }
+
+    fun updateScrubTarget(stepIndex: Int) {
+        val current = mutableScrubState.value
+        if (!current.active || chart.notes.isEmpty()) return
+        val target = stepIndex.coerceIn(0, chart.notes.lastIndex)
+        if (target == current.targetIndex) return
+        mutableScrubState.value = current.copy(targetIndex = target)
+    }
+
+    fun commitScrub() {
+        val scrub = mutableScrubState.value
+        if (!scrub.active) return
+        mutableScrubState.value = PracticeScrubUiState()
+        engine.seekTo(scrub.targetIndex)
+        startAudio()
+    }
+
+    fun cancelScrub() {
+        val scrub = mutableScrubState.value
+        if (!scrub.active) return
+        val shouldRemainPaused = pausedBeforeScrub
+        mutableScrubState.value = PracticeScrubUiState()
+        engine.seekTo(scrub.originIndex)
+        if (shouldRemainPaused) {
+            engine.pause()
+            stopAudio()
+        } else {
+            startAudio()
+        }
+    }
+
     fun restart() {
+        deactivateScrub()
         engine.restart()
         activeSessionId = UUID.randomUUID().toString()
         activeSessionStartedAt = nowMillis()
@@ -258,6 +328,7 @@ internal class PracticeViewModel(
     fun skip() = engine.skip()
 
     fun quit(onExit: () -> Unit) {
+        deactivateScrub()
         engine.pause()
         stopAudio()
         onExit()
@@ -271,6 +342,7 @@ internal class PracticeViewModel(
     fun startAudio() {
         val factory = audioCaptureFactory ?: return
         if (audioClosed) return
+        if (mutableScrubState.value.active) return
         if (audioNeedsRecreate) {
             recreateAudioSession()
         }
@@ -308,6 +380,12 @@ internal class PracticeViewModel(
         audioCoordinator?.stop()
     }
 
+    /** Lifecycle hook: never leave scrub mode active across a background pause. */
+    fun onHostBackgrounded() {
+        deactivateScrub()
+        stopAudio()
+    }
+
     /** Retries after an initialization, permission, read or route error. */
     fun retryAudio() {
         if (audioClosed || audioCaptureFactory == null) return
@@ -337,6 +415,13 @@ internal class PracticeViewModel(
         audioCapture = null
         audioNeedsRecreate = false
         coordinator?.close()
+    }
+
+    private fun deactivateScrub() {
+        if (mutableScrubState.value.active) {
+            mutableScrubState.value = PracticeScrubUiState()
+        }
+        pausedBeforeScrub = false
     }
 
     private fun reportAudioError(error: AudioCaptureError) {

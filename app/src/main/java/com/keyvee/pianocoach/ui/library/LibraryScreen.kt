@@ -18,11 +18,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,12 +36,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.keyvee.pianocoach.data.AppDataLayer
+import com.keyvee.pianocoach.data.BuiltInSong
+import com.keyvee.pianocoach.data.BuiltInSongCatalog
+import com.keyvee.pianocoach.data.SongDifficulty
 import com.keyvee.pianocoach.data.SongEntity
 import com.keyvee.pianocoach.di.LocalAppContainer
 import java.text.DateFormat
@@ -70,25 +76,16 @@ fun LibraryScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        when {
-            songs == null -> {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            }
-
-            songs.orEmpty().isEmpty() -> {
-                EmptyLibraryContent(onImport = onImport)
-            }
-
-            else -> {
-                SongListContent(
-                    songs = songs.orEmpty(),
-                    onImport = onImport,
-                    onOpenSong = onOpenSong,
-                    onDeleteSong = { pendingDelete = it }
-                )
-            }
+        if (songs == null) {
+            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+        } else {
+            LibraryContent(
+                builtInSongs = libraryViewModel.builtInSongs,
+                userSongs = songs.orEmpty(),
+                onImport = onImport,
+                onOpenSong = onOpenSong,
+                onDeleteSong = { pendingDelete = it }
+            )
         }
 
         SnackbarHost(
@@ -129,72 +126,117 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun EmptyLibraryContent(onImport: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "Your library is empty",
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Import a MIDI file to turn its melody into a practice chart.",
-            style = MaterialTheme.typography.bodyLarge,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onImport) {
-            Icon(Icons.Filled.Add, contentDescription = null)
-            Spacer(Modifier.width(4.dp))
-            Text("Import MIDI")
-        }
-    }
-}
-
-@Composable
-private fun SongListContent(
-    songs: List<SongEntity>,
+internal fun LibraryContent(
+    builtInSongs: List<BuiltInSong>,
+    userSongs: List<SongEntity>,
     onImport: () -> Unit,
     onOpenSong: (String) -> Unit,
     onDeleteSong: (SongEntity) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                modifier = Modifier.weight(1f),
-                text = if (songs.size == 1) "1 song" else "${songs.size} songs",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Button(onClick = onImport) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.width(4.dp))
-                Text("Import")
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("library_list"),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = 28.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Choose a song",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Nine playable built-in excerpts plus your own MIDI imports.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onImport,
+                    modifier = Modifier.testTag("library_import")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Import")
+                }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 8.dp,
-                bottom = 24.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(songs, key = SongEntity::id) { song ->
-                SongCard(
+        item {
+            SectionHeader(
+                title = "Built-in songs",
+                detail = "3 easy · 3 medium · 3 hard"
+            )
+        }
+
+        SongDifficulty.entries.forEach { difficulty ->
+            item(key = "difficulty-${difficulty.name}") {
+                DifficultyHeader(difficulty)
+            }
+            val songs = builtInSongs.filter { it.difficulty == difficulty }
+            items(songs, key = BuiltInSong::id) { song ->
+                BuiltInSongCard(
+                    song = song,
+                    onOpen = { onOpenSong(song.id) }
+                )
+            }
+        }
+
+        item {
+            SectionHeader(
+                title = "Your songs",
+                detail = if (userSongs.isEmpty()) {
+                    "Import your own .mid or .midi file"
+                } else {
+                    if (userSongs.size == 1) "1 imported song" else {
+                        "${userSongs.size} imported songs"
+                    }
+                }
+            )
+        }
+
+        if (userSongs.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("library_user_songs_empty")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Your imports will appear here",
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Use Import to add a MIDI file from this device.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        } else {
+            items(userSongs, key = SongEntity::id) { song ->
+                UserSongCard(
                     song = song,
                     onOpen = { onOpenSong(song.id) },
                     onDelete = { onDeleteSong(song) }
@@ -205,7 +247,94 @@ private fun SongListContent(
 }
 
 @Composable
-private fun SongCard(
+private fun SectionHeader(title: String, detail: String) {
+    Column(
+        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun DifficultyHeader(difficulty: SongDifficulty) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .testTag("library_difficulty_${difficulty.name.lowercase()}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        DifficultyChip(difficulty)
+        Text(
+            text = when (difficulty) {
+                SongDifficulty.EASY -> "Short, stepwise melodies"
+                SongDifficulty.MEDIUM -> "Broader range and faster motion"
+                SongDifficulty.HARD -> "Accidentals, arpeggios and longer phrases"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun BuiltInSongCard(
+    song: BuiltInSong,
+    onOpen: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("library_builtin_${song.chart.songId.removePrefix("builtin-")}"),
+        onClick = onOpen,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = song.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = song.composer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${noteCountLabel(song.noteCount)} · " +
+                        "${pianoRangeLabel(song.minMidi, song.maxMidi)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            DifficultyChip(song.difficulty)
+        }
+    }
+}
+
+@Composable
+private fun UserSongCard(
     song: SongEntity,
     onOpen: () -> Unit,
     onDelete: () -> Unit
@@ -217,7 +346,7 @@ private fun SongCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = 12.dp)
+                .padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = 8.dp)
         ) {
             Text(
                 text = song.title,
@@ -251,8 +380,44 @@ private fun SongCard(
     }
 }
 
+@Composable
+private fun DifficultyChip(difficulty: SongDifficulty) {
+    val (container, content) = when (difficulty) {
+        SongDifficulty.EASY -> MaterialTheme.colorScheme.primaryContainer to
+            MaterialTheme.colorScheme.onPrimaryContainer
+        SongDifficulty.MEDIUM -> MaterialTheme.colorScheme.secondaryContainer to
+            MaterialTheme.colorScheme.onSecondaryContainer
+        SongDifficulty.HARD -> MaterialTheme.colorScheme.tertiaryContainer to
+            MaterialTheme.colorScheme.onTertiaryContainer
+    }
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = MaterialTheme.shapes.small
+    ) {
+        Text(
+            text = difficulty.label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
 private fun noteCountLabel(noteCount: Int): String =
     if (noteCount == 1) "1 note" else "$noteCount notes"
+
+private fun pianoRangeLabel(minMidi: Int, maxMidi: Int): String =
+    "${midiLabel(minMidi)}–${midiLabel(maxMidi)}"
+
+private fun midiLabel(midi: Int): String {
+    val names = arrayOf(
+        "C", "C#", "D", "D#", "E", "F",
+        "F#", "G", "G#", "A", "A#", "B"
+    )
+    val clamped = midi.coerceIn(0, 127)
+    return "${names[clamped % 12]}${clamped / 12 - 1}"
+}
 
 private fun formatImportedDate(importedAt: Long): String =
     DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(importedAt))

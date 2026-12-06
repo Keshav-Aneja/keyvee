@@ -237,6 +237,110 @@ class PracticeAudioViewModelTest {
         }
     }
 
+    @Test
+    fun `scrub stops capture commits the target and opens a fresh detector`() = runTest {
+        withTestMain {
+            val chart = testChart(60, 62, 64, 65)
+            val engine = WaitModePracticeEngine(
+                chart = chart,
+                config = PracticeConfig(fallDurationMs = 5, advanceDelayMs = 5),
+                scope = this
+            )
+            val captureFactory = FakeCaptureFactory()
+            val detectorFactory = FakeDetectorSessionFactory()
+            val viewModel = PracticeViewModel(
+                chart = chart,
+                initialEngine = engine,
+                audioCaptureFactory = captureFactory,
+                detectorSessionFactory = detectorFactory
+            )
+            runCurrent()
+            advanceTimeBy(20)
+            runCurrent()
+            viewModel.startAudio()
+            runCurrent()
+
+            engine.onDetection(
+                DetectionInput(
+                    expectedMidis = listOf(60),
+                    detectedMidis = listOf(60),
+                    decision = NoteDecision.CORRECT
+                )
+            )
+            advanceTimeBy(20)
+            runCurrent()
+            assertEquals(1, viewModel.uiState.value.snapshot.stepIndex)
+
+            viewModel.beginScrub()
+            runCurrent()
+            assertEquals(PracticePhase.PAUSED, viewModel.uiState.value.phase)
+            assertTrue(viewModel.scrubState.value.active)
+            assertEquals(1, viewModel.scrubState.value.originIndex)
+            assertEquals(1, captureFactory.captures.single().stopCalls)
+
+            viewModel.updateScrubTarget(3)
+            viewModel.commitScrub()
+            runCurrent()
+
+            val state = viewModel.uiState.value
+            assertEquals(PracticePhase.LISTENING, state.phase)
+            assertEquals(3, state.snapshot.stepIndex)
+            assertEquals(listOf(65), state.expectedMidis)
+            assertFalse(viewModel.scrubState.value.active)
+            assertEquals(2, captureFactory.captures.single().startCalls)
+            assertEquals(2, detectorFactory.sessions.size)
+
+            viewModel.stopAudio()
+            viewModel.viewModelScope.cancel()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `canceling scrub restores the origin and backgrounding exits scrub mode`() = runTest {
+        withTestMain {
+            val chart = testChart(60, 62, 64)
+            val engine = WaitModePracticeEngine(
+                chart = chart,
+                config = PracticeConfig(fallDurationMs = 5, advanceDelayMs = 5),
+                scope = this
+            )
+            val captureFactory = FakeCaptureFactory()
+            val detectorFactory = FakeDetectorSessionFactory()
+            val viewModel = PracticeViewModel(
+                chart = chart,
+                initialEngine = engine,
+                audioCaptureFactory = captureFactory,
+                detectorSessionFactory = detectorFactory
+            )
+            runCurrent()
+            advanceTimeBy(20)
+            runCurrent()
+            viewModel.startAudio()
+            runCurrent()
+
+            viewModel.beginScrub()
+            viewModel.updateScrubTarget(2)
+            viewModel.cancelScrub()
+            runCurrent()
+
+            assertEquals(0, viewModel.uiState.value.snapshot.stepIndex)
+            assertEquals(PracticePhase.LISTENING, viewModel.uiState.value.phase)
+            assertFalse(viewModel.scrubState.value.active)
+
+            viewModel.beginScrub()
+            viewModel.updateScrubTarget(1)
+            viewModel.onHostBackgrounded()
+            runCurrent()
+
+            assertFalse(viewModel.scrubState.value.active)
+            assertEquals(PracticePhase.PAUSED, viewModel.uiState.value.phase)
+
+            viewModel.viewModelScope.cancel()
+            runCurrent()
+        }
+    }
+
     private fun TestScope.withTestMain(block: TestScope.() -> Unit) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
@@ -326,6 +430,13 @@ class PracticeAudioViewModelTest {
         override fun restart() = Unit
 
         override fun skip() = Unit
+
+        override fun seekTo(stepIndex: Int) {
+            mutableState.value = mutableState.value.copy(
+                phase = PracticePhase.LISTENING,
+                stepIndex = stepIndex
+            )
+        }
     }
 
     private class FakeCaptureFactory : AudioCaptureFactory {

@@ -24,6 +24,7 @@ import com.keyvee.pianocoach.audio.AudioFormatInfo
 import com.keyvee.pianocoach.audio.DetectorSession
 import com.keyvee.pianocoach.audio.DetectorSessionFactory
 import com.keyvee.pianocoach.data.AppSettings
+import com.keyvee.pianocoach.data.BuiltInSongCatalog
 import com.keyvee.pianocoach.data.SettingsRepository
 import com.keyvee.pianocoach.data.SongEntity
 import com.keyvee.pianocoach.data.SongRepository
@@ -222,10 +223,13 @@ internal class RepositoryLabSongSource(
     private val repository: SongRepository
 ) : LabSongSource {
     override val songs: Flow<List<LabSongSummary>> = repository.songs.map { songs ->
-        songs.map { it.toLabSongSummary() }
+        BuiltInSongCatalog.songs.map { song ->
+            LabSongSummary(id = song.id, title = song.title)
+        } + songs.map { it.toLabSongSummary() }
     }
 
-    override suspend fun chartFor(songId: String): Chart? = repository.getChart(songId)
+    override suspend fun chartFor(songId: String): Chart? =
+        BuiltInSongCatalog.chart(songId) ?: repository.getChart(songId)
 }
 
 /**

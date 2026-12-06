@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import com.keyvee.chart.Chart
 import com.keyvee.chart.ChartMode
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -156,6 +159,96 @@ class PracticeScreenTest {
         composeRule.onNodeWithTag("practice_lane_label_60").assertDoesNotExist()
         composeRule.onNodeWithTag("practice_key_60")
             .assertContentDescriptionContains("C4 key, expected key")
+    }
+
+    @Test
+    fun `scrub overlay exposes target controls and keyboard target`() {
+        val chart = testChart(60, 62, 64, 65, 67, 69)
+        val state = buildPracticeUiState(
+            chart = chart,
+            snapshot = PracticeSnapshot(
+                phase = PracticePhase.PAUSED,
+                stepIndex = 2,
+                totalSteps = chart.notes.size,
+                expectedMidis = listOf(64)
+            )
+        )
+        val targets = mutableListOf<Int>()
+        var committed = false
+        var canceled = false
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreenContent(
+                    state = state,
+                    actions = PracticeActions(
+                        onScrubTargetChange = { targets += it },
+                        onScrubCommit = { committed = true },
+                        onScrubCancel = { canceled = true }
+                    ),
+                    showDebugControls = true,
+                    scrubState = PracticeScrubUiState(
+                        active = true,
+                        targetIndex = 2,
+                        originIndex = 0
+                    )
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("practice_scrub_lane").assertIsDisplayed()
+        composeRule.onNodeWithTag("practice_scrub_target")
+            .assertTextContains("Note 3 / 6")
+        composeRule.onNodeWithTag("practice_key_64")
+            .assertContentDescriptionContains("E4 key, expected key")
+
+        composeRule.onNodeWithTag("practice_scrub_next").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(3), targets)
+        composeRule.onNodeWithTag("practice_scrub_target")
+            .assertTextContains("Note 4 / 6")
+
+        composeRule.onNodeWithTag("practice_scrub_commit").performClick()
+        composeRule.waitForIdle()
+        assertTrue(committed)
+
+        composeRule.onNodeWithTag("practice_scrub_cancel").performClick()
+        composeRule.waitForIdle()
+        assertTrue(canceled)
+    }
+
+    @Test
+    fun `dragging the lane backward commits an earlier note`() {
+        val chart = testChart(60, 62, 64, 65, 67, 69, 71, 72)
+        val engine = UiTestEngine(chart)
+        val viewModel = PracticeViewModel(chart, engine)
+
+        composeRule.setContent {
+            PianoCoachTheme(dynamicColor = false) {
+                PracticeScreen(viewModel = viewModel, onExit = {})
+            }
+        }
+
+        repeat(3) {
+            composeRule.onNodeWithTag("practice_fake_correct").performClick()
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithTag("practice_progress")
+            .assertTextContains("Note 4 / 8")
+
+        composeRule.onNodeWithTag("practice_scrub_host").performTouchInput {
+            swipeDown(durationMillis = 400)
+        }
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "step=${viewModel.uiState.value.snapshot.stepIndex}, " +
+                "scrub=${viewModel.scrubState.value}, seeks=${engine.seekCalls}",
+            viewModel.uiState.value.snapshot.stepIndex < 3
+        )
+        composeRule.onNodeWithTag("practice_progress")
+            .assertTextContains("Note ${viewModel.uiState.value.stepNumber} / 8")
     }
 
     @Test
@@ -555,6 +648,7 @@ class PracticeScreenTest {
             )
         )
         override val state: StateFlow<PracticeSnapshot> = mutableState
+        val seekCalls = mutableListOf<Int>()
         private var wrongForStep = 0
 
         override fun start() = Unit
@@ -636,6 +730,19 @@ class PracticeScreenTest {
                     expectedMidis = notes[nextStep].expectedMidis
                 )
             }
+        }
+
+        override fun seekTo(stepIndex: Int) {
+            val target = stepIndex.coerceIn(0, notes.lastIndex)
+            seekCalls += target
+            wrongForStep = 0
+            mutableState.value = mutableState.value.copy(
+                phase = PracticePhase.LISTENING,
+                stepIndex = target,
+                expectedMidis = notes[target].expectedMidis,
+                heardMidis = emptyList(),
+                completed = false
+            )
         }
     }
 }

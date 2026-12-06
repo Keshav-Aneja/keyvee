@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.keyvee.pianocoach.data.AppDataLayer
+import com.keyvee.pianocoach.data.BuiltInSong
+import com.keyvee.pianocoach.data.BuiltInSongCatalog
 import com.keyvee.pianocoach.data.SongEntity
 import com.keyvee.pianocoach.data.SongRepository
 import kotlinx.coroutines.CancellationException
@@ -18,6 +20,8 @@ import kotlinx.coroutines.launch
 class LibraryViewModel(
     private val songRepository: SongRepository
 ) : ViewModel() {
+    val builtInSongs: List<BuiltInSong> = BuiltInSongCatalog.songs
+
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
