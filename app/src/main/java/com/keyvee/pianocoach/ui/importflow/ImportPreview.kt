@@ -1,0 +1,63 @@
+package com.keyvee.pianocoach.ui.importflow
+
+import com.keyvee.chart.Chart
+import com.keyvee.chart.ChartNote
+import com.keyvee.pianocoach.data.MidiNoteNames
+import kotlin.math.ceil
+
+data class ImportPreview(
+    val noteCount: Int,
+    val minMidi: Int,
+    val maxMidi: Int,
+    val pitchRange: String,
+    val firstNoteNames: List<String>,
+    val estimatedDurationMs: Long,
+    val estimatedLength: String
+)
+
+object ImportPreviewFormatter {
+    const val PREVIEW_NOTE_COUNT = 8
+
+    fun from(chart: Chart): ImportPreview {
+        val notes = chart.notes
+        require(notes.isNotEmpty()) { "A chart must contain notes" }
+
+        val minMidi = notes.minOf(ChartNote::midi)
+        val maxMidi = notes.maxOf(ChartNote::midi)
+        val durationMs = estimatedDurationMs(notes)
+
+        return ImportPreview(
+            noteCount = notes.size,
+            minMidi = minMidi,
+            maxMidi = maxMidi,
+            pitchRange = MidiNoteNames.rangeName(minMidi, maxMidi),
+            firstNoteNames = notes
+                .take(PREVIEW_NOTE_COUNT)
+                .map { MidiNoteNames.name(it.midi) },
+            estimatedDurationMs = durationMs,
+            estimatedLength = formatDuration(durationMs)
+        )
+    }
+
+    fun formatDuration(durationMs: Long): String {
+        val safeDuration = durationMs.coerceAtLeast(0L)
+        val totalSeconds = ceil(safeDuration / 1_000.0).toLong()
+        if (totalSeconds < 60L) {
+            return "$totalSeconds sec"
+        }
+
+        val minutes = totalSeconds / 60L
+        val seconds = totalSeconds % 60L
+        return if (seconds == 0L) {
+            "$minutes min"
+        } else {
+            "$minutes min $seconds sec"
+        }
+    }
+
+    private fun estimatedDurationMs(notes: List<ChartNote>): Long {
+        val startMs = notes.minOf(ChartNote::startMs)
+        val endMs = notes.maxOf { it.startMs + it.durationMs }
+        return (endMs - startMs).coerceAtLeast(0L)
+    }
+}

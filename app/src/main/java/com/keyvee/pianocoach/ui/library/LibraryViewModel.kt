@@ -1,0 +1,55 @@
+package com.keyvee.pianocoach.ui.library
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.keyvee.pianocoach.data.AppDataLayer
+import com.keyvee.pianocoach.data.SongEntity
+import com.keyvee.pianocoach.data.SongRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class LibraryViewModel(
+    private val songRepository: SongRepository
+) : ViewModel() {
+    val songs: StateFlow<List<SongEntity>?> = songRepository.observeSongs()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null
+        )
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    fun deleteSong(songId: String) {
+        viewModelScope.launch {
+            try {
+                songRepository.deleteSong(songId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                _errorMessage.value = "Couldn’t delete that song. Please try again."
+            }
+        }
+    }
+
+    fun clearError() {
+        _errorMessage.value = null
+    }
+
+    class Factory(
+        private val dataLayer: AppDataLayer
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            require(modelClass.isAssignableFrom(LibraryViewModel::class.java))
+            return LibraryViewModel(dataLayer.songRepository) as T
+        }
+    }
+}

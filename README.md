@@ -12,6 +12,8 @@ The current status against the original [DESIGN.md](DESIGN.md) is tracked in
 [PROGRESS.md](PROGRESS.md).
 The M0/M1/M2 implementation prompt and subagent briefs are in
 [IMPLEMENTATION_PROMPT.md](IMPLEMENTATION_PROMPT.md).
+The M1-remainder/M3/M4 implementation prompt is in
+[IMPLEMENTATION_PROMPT_M1_M3_M4.md](IMPLEMENTATION_PROMPT_M1_M3_M4.md).
 
 ## Modules
 
@@ -27,7 +29,8 @@ The M0/M1/M2 implementation prompt and subagent briefs are in
 ```
 
 The project requires JDK 21. `JAVA_HOME` must point at a JDK; Gradle can also find
-`java` on `PATH`. The current suite is 84 tests (66 core, 18 CLI).
+`java` on `PATH`. The detector/workbench suite is 84 tests (66 core, 18 CLI);
+the app/chart/practice modules add 84 more, for 168 total.
 Android app builds require Android SDK Platform 36, Build-Tools 36.x and
 Platform-Tools; on this machine `local.properties` points at the installed SDK.
 

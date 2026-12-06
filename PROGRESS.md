@@ -2,17 +2,17 @@
 
 **Snapshot date:** 2026-12-06  
 **Design source:** `DESIGN.md` (final v1 design, 2026-12-04)  
-**Repository state:** commit `a9642bd` plus uncommitted detection/polyphonic work  
-**Test suite:** 84 tests, 0 failures (66 core + 18 CLI)  
-**Modules present:** `:detector-core`, `:detector-cli`  
-**Android app module:** not present yet  
+**Repository state:** commit `b0faded` plus uncommitted M1-remainder/app work  
+**Test suite:** 168 tests, 0 failures (66 detector-core + 18 detector-cli + 29 chart-core + 13 practice-core + 42 app)  
+**Modules present:** `:detector-core`, `:detector-cli`, `:chart-core`, `:practice-core`, `:app`  
+**Android app module:** present; debug build succeeds  
 **Android SDK:** installed at `C:\Users\asus\AppData\Local\Android\Sdk` (Platform 36, Build-Tools 36.0.0, Platform-Tools 37.0.3); `local.properties` set
 
 This document is an honest status map from the v1 product design to the code that
-exists today. The short version: the hard part of the guided detector has been
-built and validated on a substantial corpus; the Android product shell, MIDI
-import/chart generation, microphone capture, persistence, UI and release
-validation have not been started.
+exists today. The short version: the guided detector is validated, and the
+Android app now has MIDI import, Room/DataStore persistence, the library, and the
+practice UI with simulated input. The remaining product work is applying saved
+settings/session persistence, real `AudioRecord` capture, and lab mode/export.
 
 ---
 
@@ -23,34 +23,35 @@ validation have not been started.
 | Guided note detection | **Implemented and validated** | Pure Kotlin/JVM DSP, onset detection, harmonic assignment, monophonic verifier, streaming engine, W1/W2 confirmation. |
 | Polyphonic guided verification | **Implemented beyond v1** | Expected note sets, chord-tone gates, missing/extra notes, register/octave guards. This is an intentional scope extension requested after v1 began. |
 | JVM workbench and metrics | **Implemented** | WAV replay, synthetic corpus generation, evaluation, CSV/Markdown reports, parameter sweeps, benchmarks, JSON analysis logs. |
-| MIDI import and chart generation | **Not started in Kotlin** | Offline Python tools parse MIDI only to build test corpora; there is no app-facing SMF parser or `ChartGenerator`. |
+| MIDI import and chart generation | **Implemented** | Kotlin `SmfParser`, track selector and monophonic melody extractor in `:chart-core`; SAF import and preview in `:app`. |
 | Audio capture | **Not started** | The engine consumes float blocks, but there is no Android `AudioRecord`, permission flow, route handling or lifecycle integration. |
-| Practice UI / wait mode / feedback | **Not started** | No Compose app, falling lane, keyboard, hit line, pause menu, completion screen or haptics. |
-| Persistence / library / settings | **Not started** | No Room, DataStore, FileProvider, song library or settings screen. |
-| Lab mode | **Partial, CLI-only** | `analyze`, `eval`, `sweep`, `bench`, `synth` and `summary` cover part of the validation workflow; no Android lab screen, audio clips, labels or ZIP export. |
-| Device / release validation | **Not started** | No APK, no Android build, no microphone/room/device performance measurements. |
+| Practice UI / wait mode / feedback | **Implemented with simulated input** | Compose practice screen, falling lane, keyboard, wait-mode engine, pause/completion and debug correct/wrong controls exist. Real audio is wired in M3. |
+| Persistence / library / settings | **Partial** | Room songs/sessions, DataStore settings, import/library and song open/delete exist. Settings UI and session persistence wiring remain. |
+| Lab mode | **Partial, CLI-only** | `analyze`, `eval`, `sweep`, `bench`, `synth` and `summary` cover part of the validation workflow; the Android Lab screen is still a placeholder. |
+| Device / release validation | **Partial** | Debug APK builds; no real `AudioRecord`, microphone/room validation or release build yet. |
 
 The build plan in `DESIGN.md` is therefore not a linear “M0 done, M1 done” story.
-The project front-loaded **M3's detection core** and a JVM lab workbench, then
-extended it to polyphonic expected sets. The app-facing layers remain.
+The project front-loaded the detection core and JVM workbench, then built M0,
+M1 and M2 with simulated input. The remaining product path is M1 settings/session
+polish, M3 audio capture, M4 lab/export and M5 device validation.
 
 ### DESIGN section map
 
 | `DESIGN.md` section | Current status |
 |---|---|
-| §5 Requirements (FR/NFR/AC) | Matrix below; detection requirements partially met, product requirements mostly not started. |
-| §7 Product experience / core loop | **Not started**; no app screens or falling-key flow. |
-| §8 System architecture | **Partial**; detector core exists, Android components do not. |
+| §5 Requirements (FR/NFR/AC) | Matrix below; detection and simulated-input product requirements largely met, real-audio/lab requirements not. |
+| §7 Product experience / core loop | **Partial**; screens and simulated-input practice loop exist; microphone capture and real feedback remain. |
+| §8 System architecture | **Partial**; detector core and app/data layers exist; `AudioRecord` and lab recorder do not. |
 | §9 Audio and detection design | **Implemented with deviations**; event-driven windows, difference spectrum, assignment/verification. |
-| §10 MIDI import and chart generation | **Not started** in Kotlin; offline Python corpus tooling only. |
-| §11 Data and persistence | **Not started**; no Room/DataStore/FileProvider. |
-| §12 Lab / test mode | **Partial, CLI-only**; no Android lab screen, clips or ZIP export. |
-| §13 Tech stack | **Partial**; Kotlin/JVM/Gradle/JUnit5/serialization used; Android stack absent. |
-| §14 Project structure | **Different by design**; two JVM modules instead of the single `app/` module. |
-| §15 Testing and validation | **Partial**; 84 JVM tests and corpus evaluation; no instrumented/UI/manual device tests. |
+| §10 MIDI import and chart generation | **Implemented**; SMF parser, track selector, melody extractor, SAF import and preview. |
+| §11 Data and persistence | **Implemented** for songs/sessions/settings; FileProvider/ZIP export remains for M4. |
+| §12 Lab / test mode | **Partial, CLI-only**; Android Lab screen is a placeholder. |
+| §13 Tech stack | **Implemented** for Kotlin/Compose/Room/DataStore/JUnit; audio/lab stack remains. |
+| §14 Project structure | **Multi-module by design**; `:app`, `:chart-core`, `:practice-core`, `:detector-core`, `:detector-cli`. |
+| §15 Testing and validation | **Partial**; 168 JVM/Android unit tests and corpus evaluation; no instrumented/UI/manual device tests. |
 | §16 Performance targets | **Detection latency only**; no UI/device/APK/memory/battery measurements. |
 | §17 Risks and mitigations | **Partially exercised**; alias/onset/noise risks covered by tests, real-room/device risks remain. |
-| §18 Build plan M0–M5 | **M3 core complete; M0/M1/M2/M4 Android/M5 not started.** |
+| §18 Build plan M0–M5 | **M0/M1a/M2 complete; M1 remainder partial; M3/M4/M5 pending.** |
 | §19 Future roadmap | **Not started**; guided polyphony is an early step beyond the original v1 scope. |
 | §20 Assumptions and deferred items | Most assumptions still apply; polyphony was pulled forward as a deliberate exception. |
 
@@ -79,6 +80,15 @@ extended it to polyphonic expected sets. The app-facing layers remain.
   - `sweep`: parameter sweeps over every numeric `DetectorConfig` field.
   - `bench` and `summary`.
   - WAV I/O and manifest parsing.
+- `chart-core`
+  - SMF format 0/1 PPQ parser, tempo map, running status, track metadata.
+  - Monophonic melody extractor (highest note per onset cluster).
+- `practice-core`
+  - Wait-mode practice engine, accuracy counters, pause/resume/restart/skip.
+- `app`
+  - Compose library/import/practice/settings placeholders and practice UI.
+  - Room songs/sessions, DataStore settings, SAF import, preview, song open/delete.
+  - Microphone permission gate and debug-only fake correct/wrong input.
 - `tools/`
   - Offline corpus preparation and sample rendering:
     `render_fur_elise.py`, `render_moonlight.py`,
@@ -89,19 +99,21 @@ extended it to polyphonic expected sets. The app-facing layers remain.
 
 ### 2.2 Not present
 
-- No `app/` module, no Android Gradle plugin, no `AndroidManifest.xml`.
-- No Compose UI, ViewModels, Navigation, Theme or Canvas keyboard.
 - No `AudioRecord` capture, microphone permission flow or audio-route handling.
-- No SMF parser, tempo map, track selector, melody extractor or `Chart`.
-- No Room database, DataStore settings, repositories, FileProvider or ZIP export.
-- No Android lab screen or on-device calibration.
+- No detector-to-practice audio coordinator.
+- No real settings UI (placeholder only).
+- No practice-session persistence wiring.
+- No FileProvider, lab recorder, audio clips, ZIP export or calibration UI.
 - No instrumented/UI tests.
 
-The only Gradle modules are:
+Gradle modules:
 
 ```text
 :detector-core
 :detector-cli
+:chart-core
+:practice-core
+:app
 ```
 
 ---
@@ -374,12 +386,14 @@ Important boundaries:
 
 ### 7.1 Test suite
 
-**84 tests, 0 failures** (66 core, 18 CLI), run with:
+**168 tests, 0 failures** (66 detector-core, 18 detector-cli, 29 chart-core,
+13 practice-core, 42 app), run with:
 
 ```powershell
 $env:JAVA_HOME='C:\Users\asus\AppData\Local\keyvee-tools\jdk-21.0.13.1+2'
 $env:Path="$env:JAVA_HOME\bin;$env:Path"
-.\gradlew.bat test --rerun-tasks --console=plain
+.\gradlew.bat :detector-core:test :detector-cli:test :chart-core:test `
+  :practice-core:test :app:testDebugUnitTest --rerun-tasks --console=plain
 ```
 
 Core tests cover:
@@ -640,6 +654,7 @@ python tools/render_liszt_consolation.py
 - `IMPROVEMENTS.md` — detailed fix/tuning/workaround log.
 - `README.md` — user-facing build and results summary.
 - `IMPLEMENTATION_PROMPT.md` — M0 prerequisites plus parallel M1/M2 subagent briefs.
+- `IMPLEMENTATION_PROMPT_M1_M3_M4.md` — M1 remainder, M3 audio capture and M4 lab/export briefs.
 
 ---
 

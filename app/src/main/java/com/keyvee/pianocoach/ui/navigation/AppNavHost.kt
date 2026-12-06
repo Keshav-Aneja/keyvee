@@ -17,6 +17,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +28,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.keyvee.pianocoach.BuildConfig
 import com.keyvee.pianocoach.di.AppContainer
+import com.keyvee.pianocoach.di.LocalAppContainer
 import com.keyvee.pianocoach.ui.importflow.ImportScreen
 import com.keyvee.pianocoach.ui.lab.LabScreen
 import com.keyvee.pianocoach.ui.library.LibraryScreen
@@ -39,80 +41,95 @@ import com.keyvee.pianocoach.ui.settings.SettingsScreen
 fun AppNavHost(container: AppContainer) {
     val navController = rememberNavController()
 
-    NavHost(
-        navController = navController,
-        startDestination = Routes.LIBRARY,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        composable(Routes.LIBRARY) {
-            Scaffold(
-                topBar = {
-                    TopAppBar(
-                        title = { Text("Piano Coach") },
-                        actions = {
-                            IconButton(onClick = { navController.navigate(Routes.SETTINGS) }) {
-                                Icon(Icons.Filled.Settings, contentDescription = "Settings")
-                            }
-                            if (BuildConfig.DEBUG) {
-                                IconButton(onClick = { navController.navigate(Routes.LAB) }) {
-                                    Icon(Icons.Filled.Build, contentDescription = "Lab")
+    CompositionLocalProvider(LocalAppContainer provides container) {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.LIBRARY,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            composable(Routes.LIBRARY) {
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = { Text("Piano Coach") },
+                            actions = {
+                                IconButton(
+                                    onClick = { navController.navigate(Routes.SETTINGS) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = "Settings"
+                                    )
+                                }
+                                if (BuildConfig.DEBUG) {
+                                    IconButton(
+                                        onClick = { navController.navigate(Routes.LAB) }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Build,
+                                            contentDescription = "Lab"
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    )
-                }
-            ) { padding ->
-                Box(modifier = Modifier.padding(padding)) {
-                    LibraryScreen(
-                        onImport = { navController.navigate(Routes.IMPORT) },
-                        onOpenSong = { songId ->
-                            navController.navigate(Routes.practice(songId))
-                        }
-                    )
-                }
-            }
-        }
-
-        composable(Routes.IMPORT) {
-            ImportScreen(
-                onImported = { songId ->
-                    navController.navigate(Routes.practice(songId)) {
-                        popUpTo(Routes.IMPORT) { inclusive = true }
+                        )
                     }
-                },
-                onCancel = { navController.popBackStack() }
-            )
-        }
-
-        composable(
-            route = Routes.PRACTICE,
-            arguments = listOf(
-                navArgument(Routes.PRACTICE_ARG_SONG_ID) { type = NavType.StringType }
-            )
-        ) { backStackEntry ->
-            val songId = backStackEntry.arguments
-                ?.getString(Routes.PRACTICE_ARG_SONG_ID)
-                .orEmpty()
-
-            PracticeLandscapeRoute {
-                MicrophonePermissionGate(
-                    onExit = { navController.popBackStack() }
-                ) {
-                    PracticeScreen(
-                        songId = songId,
-                        onExit = { navController.popBackStack() }
-                    )
+                ) { padding ->
+                    Box(modifier = Modifier.padding(padding)) {
+                        LibraryScreen(
+                            onImport = { navController.navigate(Routes.IMPORT) },
+                            onOpenSong = { songId ->
+                                navController.navigate(Routes.practice(songId))
+                            }
+                        )
+                    }
                 }
             }
-        }
 
-        composable(Routes.SETTINGS) {
-            SettingsScreen(onBack = { navController.popBackStack() })
-        }
+            composable(Routes.IMPORT) {
+                ImportScreen(
+                    onImported = { songId ->
+                        navController.navigate(Routes.practice(songId)) {
+                            popUpTo(Routes.IMPORT) { inclusive = true }
+                        }
+                    },
+                    onCancel = { navController.popBackStack() }
+                )
+            }
 
-        if (BuildConfig.DEBUG) {
-            composable(Routes.LAB) {
-                LabScreen(onBack = { navController.popBackStack() })
+            composable(
+                route = Routes.PRACTICE,
+                arguments = listOf(
+                    navArgument(Routes.PRACTICE_ARG_SONG_ID) {
+                        type = NavType.StringType
+                    }
+                )
+            ) { backStackEntry ->
+                val songId = backStackEntry.arguments
+                    ?.getString(Routes.PRACTICE_ARG_SONG_ID)
+                    .orEmpty()
+
+                PracticeLandscapeRoute {
+                    MicrophonePermissionGate(
+                        onExit = { navController.popBackStack() }
+                    ) {
+                        PracticeScreen(
+                            songId = songId,
+                            onExit = { navController.popBackStack() },
+                            onSettings = { navController.navigate(Routes.SETTINGS) }
+                        )
+                    }
+                }
+            }
+
+            composable(Routes.SETTINGS) {
+                SettingsScreen(onBack = { navController.popBackStack() })
+            }
+
+            if (BuildConfig.DEBUG) {
+                composable(Routes.LAB) {
+                    LabScreen(onBack = { navController.popBackStack() })
+                }
             }
         }
     }

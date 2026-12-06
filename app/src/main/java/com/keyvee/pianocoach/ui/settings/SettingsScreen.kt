@@ -43,12 +43,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .padding(24.dp)
         ) {
             Text(
-                text = "Fall speed, note labels, input gain and lab access land in M1.",
+                text = "Fall speed, note labels, input gain, note threshold and lab " +
+                    "access are stored locally.",
                 style = MaterialTheme.typography.bodyLarge
             )
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "This build contains no INTERNET permission.",
+                text = "Editable controls will be added in a later milestone. " +
+                    "This build contains no INTERNET permission.",
                 style = MaterialTheme.typography.bodyMedium
             )
         }
