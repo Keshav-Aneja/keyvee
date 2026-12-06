@@ -9,8 +9,9 @@ Android capture will be a thin adapter around `DetectorEngine`.
 The full engineering record of fixes, refinements and workarounds is in
 [IMPROVEMENTS.md](IMPROVEMENTS.md).
 The current status against the original [DESIGN.md](DESIGN.md) is tracked in
-[PROGRESS.md](PROGRESS.md) (with [PROGRSS.md](PROGRSS.md) as the requested-name
-alias).
+[PROGRESS.md](PROGRESS.md).
+The M0/M1/M2 implementation prompt and subagent briefs are in
+[IMPLEMENTATION_PROMPT.md](IMPLEMENTATION_PROMPT.md).
 
 ## Modules
 
@@ -27,6 +28,8 @@ alias).
 
 The project requires JDK 21. `JAVA_HOME` must point at a JDK; Gradle can also find
 `java` on `PATH`. The current suite is 84 tests (66 core, 18 CLI).
+Android app builds require Android SDK Platform 36, Build-Tools 36.x and
+Platform-Tools; on this machine `local.properties` points at the installed SDK.
 
 ## Quick start
 

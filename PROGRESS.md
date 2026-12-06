@@ -5,7 +5,8 @@
 **Repository state:** commit `a9642bd` plus uncommitted detection/polyphonic work  
 **Test suite:** 84 tests, 0 failures (66 core + 18 CLI)  
 **Modules present:** `:detector-core`, `:detector-cli`  
-**Android app module:** not present yet
+**Android app module:** not present yet  
+**Android SDK:** installed at `C:\Users\asus\AppData\Local\Android\Sdk` (Platform 36, Build-Tools 36.0.0, Platform-Tools 37.0.3); `local.properties` set
 
 This document is an honest status map from the v1 product design to the code that
 exists today. The short version: the hard part of the guided detector has been
@@ -46,7 +47,7 @@ extended it to polyphonic expected sets. The app-facing layers remain.
 | §12 Lab / test mode | **Partial, CLI-only**; no Android lab screen, clips or ZIP export. |
 | §13 Tech stack | **Partial**; Kotlin/JVM/Gradle/JUnit5/serialization used; Android stack absent. |
 | §14 Project structure | **Different by design**; two JVM modules instead of the single `app/` module. |
-| §15 Testing and validation | **Partial**; 79 JVM tests and corpus evaluation; no instrumented/UI/manual device tests. |
+| §15 Testing and validation | **Partial**; 84 JVM tests and corpus evaluation; no instrumented/UI/manual device tests. |
 | §16 Performance targets | **Detection latency only**; no UI/device/APK/memory/battery measurements. |
 | §17 Risks and mitigations | **Partially exercised**; alias/onset/noise risks covered by tests, real-room/device risks remain. |
 | §18 Build plan M0–M5 | **M3 core complete; M0/M1/M2/M4 Android/M5 not started.** |
@@ -638,6 +639,7 @@ python tools/render_liszt_consolation.py
 - `POLYPHONIC_PLAN.md` — guided polyphonic extension plan/results.
 - `IMPROVEMENTS.md` — detailed fix/tuning/workaround log.
 - `README.md` — user-facing build and results summary.
+- `IMPLEMENTATION_PROMPT.md` — M0 prerequisites plus parallel M1/M2 subagent briefs.
 
 ---
 
