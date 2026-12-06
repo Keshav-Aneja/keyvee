@@ -2,7 +2,7 @@
 
 **Snapshot date:** 2026-12-06  
 **Design source:** `DESIGN.md` (final v1 design, 2026-12-04)  
-**Repository state:** commit `b0faded` plus uncommitted M1-remainder/app work  
+**Repository state:** commit `35b17f2` (M0–M2 vertical slice) plus uncommitted prompt/docs  
 **Test suite:** 168 tests, 0 failures (66 detector-core + 18 detector-cli + 29 chart-core + 13 practice-core + 42 app)  
 **Modules present:** `:detector-core`, `:detector-cli`, `:chart-core`, `:practice-core`, `:app`  
 **Android app module:** present; debug build succeeds  
@@ -580,8 +580,8 @@ testable. The CLI uses `kotlinx.serialization` and JUnit 5.
 1. Debug APK builds; no release build, APK size, memory, cold-start or CPU measurements.
 2. No on-device instrumented tests; app unit/Compose tests run on the JVM.
 3. No CI configuration for Android/device tests (the JVM suite runs locally).
-4. M0/M1/M2 is committed (`1f0ed8e`); M1 remainder/M3/M4 work is uncommitted
-   on top of it.
+4. M0/M1/M2 code is committed (`35b17f2`); M1 remainder and M3/M4 are not
+   implemented yet. The prompt/docs are uncommitted on top of it.
 
 ---
 
@@ -611,7 +611,8 @@ testable. The CLI uses `kotlinx.serialization` and JUnit 5.
 ```powershell
 $env:JAVA_HOME='C:\Users\asus\AppData\Local\keyvee-tools\jdk-21.0.13.1+2'
 $env:Path="$env:JAVA_HOME\bin;$env:Path"
-.\gradlew.bat test --rerun-tasks --console=plain
+.\gradlew.bat :detector-core:test :detector-cli:test :chart-core:test `
+  :practice-core:test :app:testDebugUnitTest --rerun-tasks --console=plain
 ```
 
 ### 12.2 Synthetic and real corpora
